@@ -81,3 +81,17 @@ def get_staged_files(repo_root: Path) -> list[str]:
         cwd=repo_root,
     )
     return [line for line in output.splitlines() if line.strip()]
+
+
+def get_untracked_files(repo_root: Path) -> list[str]:
+    """Return list of untracked file paths."""
+    output = _run_git(
+        ["ls-files", "--others", "--exclude-standard"],
+        cwd=repo_root,
+    )
+    return [line for line in output.splitlines() if line.strip()]
+
+
+def get_file_content(repo_root: Path, filepath: str) -> str:
+    """Read file content from disk."""
+    return (repo_root / filepath).read_text(encoding="utf-8", errors="replace")

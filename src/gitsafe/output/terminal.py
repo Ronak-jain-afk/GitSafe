@@ -6,6 +6,7 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
+from gitsafe.config.schema import GitSafeConfig
 from gitsafe.findings.models import Finding, ScanResult
 from gitsafe.findings.redactor import redact
 
@@ -30,7 +31,13 @@ def _severity_pill(severity: str) -> Text:
     return Text(f" {icon} {severity.upper()} ", style=style)
 
 
-def render(result: ScanResult, *, ci_mode: bool = False, show_summary: bool = True) -> None:
+def render(
+    result: ScanResult,
+    config: GitSafeConfig,
+    *,
+    ci_mode: bool = False,
+    show_summary: bool = True,
+) -> None:
     """Print scan results to the terminal using Rich."""
     console = Console(stderr=True)
 
@@ -57,7 +64,7 @@ def render(result: ScanResult, *, ci_mode: bool = False, show_summary: bool = Tr
 
     for finding in result.findings:
         sev = _severity_pill(finding.severity)
-        matched = redact(finding.matched_value, ci_mode=ci_mode)
+        matched = redact(finding.matched_value, config.redaction, ci_mode=ci_mode)
         table.add_row(
             sev,
             finding.rule_name,

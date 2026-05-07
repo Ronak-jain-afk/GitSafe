@@ -15,6 +15,19 @@ A CLI tool that scans staged Git changes before commit and blocks sensitive data
 
 ## Installation
 
+### From Source (Recommended)
+
+```bash
+# Clone the repository
+git clone https://github.com/Ronak-jain-afk/gitsafe.git
+cd gitsafe
+
+# Install locally in editable mode
+pip install -e .
+```
+
+### From PyPI (Legacy)
+
 ```bash
 pip install gitsafe-scan
 ```
@@ -189,7 +202,7 @@ secret-scan:
 ```yaml
 # .pre-commit-config.yaml
 repos:
-  - repo: https://github.com/gitsafe/gitsafe
+  - repo: https://github.com/Ronak-jain-afk/gitsafe
     rev: v1.0.0
     hooks:
       - id: gitsafe

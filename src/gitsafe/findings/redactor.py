@@ -2,24 +2,27 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
 
-def redact_local(value: str) -> str:
-    """Partial reveal for local terminal: first 4 + last 2 chars.
+if TYPE_CHECKING:
+    from gitsafe.config.schema import RedactionConfig
 
-    Example: ``ghp_Abc123xyz9`` → ``ghp_...z9``
-    """
-    if len(value) <= 6:
+
+def redact(
+    value: str,
+    config: RedactionConfig,
+    *,
+    ci_mode: bool = False,
+) -> str:
+    """Redact a matched secret value based on configuration."""
+    # Determine if we should redact fully
+    full = config.full_redaction
+    if full is None:
+        full = ci_mode  # default: full in CI, partial local
+
+    if full or len(value) <= (config.reveal_start + config.reveal_end):
         return "[REDACTED]"
-    return f"{value[:4]}...{value[-2:]}"
 
-
-def redact_ci(_value: str) -> str:
-    """Full redaction for CI logs — never reveal any part."""
-    return "[REDACTED]"
-
-
-def redact(value: str, *, ci_mode: bool = False) -> str:
-    """Redact a matched secret value."""
-    if ci_mode:
-        return redact_ci(value)
-    return redact_local(value)
+    start = value[: config.reveal_start]
+    end = value[-config.reveal_end :] if config.reveal_end > 0 else ""
+    return f"{start}...{end}"

@@ -5,11 +5,14 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, List
 
+from gitsafe.config.schema import GitSafeConfig
 from gitsafe.findings.models import ScanResult
 from gitsafe.findings.redactor import redact
 
 
-def to_dict(result: ScanResult, *, ci_mode: bool = True) -> Dict[str, Any]:
+def to_dict(
+    result: ScanResult, config: GitSafeConfig, *, ci_mode: bool = True
+) -> Dict[str, Any]:
     """Convert ScanResult to a JSON-serialisable dict."""
     findings_list: List[Dict[str, Any]] = []
     for f in result.findings:
@@ -21,7 +24,7 @@ def to_dict(result: ScanResult, *, ci_mode: bool = True) -> Dict[str, Any]:
             "category": f.category,
             "file": f.file,
             "line": f.line_no,
-            "value": redact(f.matched_value, ci_mode=ci_mode),
+            "value": redact(f.matched_value, config.redaction, ci_mode=ci_mode),
             "description": f.description,
             "detection_methods": f.detection_methods,
             "is_blocking": f.is_blocking,
@@ -52,6 +55,6 @@ def to_dict(result: ScanResult, *, ci_mode: bool = True) -> Dict[str, Any]:
     }
 
 
-def render(result: ScanResult, *, ci_mode: bool = True) -> str:
+def render(result: ScanResult, config: GitSafeConfig, *, ci_mode: bool = True) -> str:
     """Return formatted JSON string."""
-    return json.dumps(to_dict(result, ci_mode=ci_mode), indent=2)
+    return json.dumps(to_dict(result, config, ci_mode=ci_mode), indent=2)

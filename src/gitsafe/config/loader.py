@@ -22,6 +22,7 @@ from gitsafe.config.schema import (
     GitSafeConfig,
     IgnoreConfig,
     OutputConfig,
+    RedactionConfig,
     RulesConfig,
     ScanConfig,
 )
@@ -102,6 +103,7 @@ def load_config(
             ignore=_build_section(raw, IgnoreConfig, "ignore"),
             allowlist=_build_section(raw, AllowlistConfig, "allowlist"),
             ci=_build_section(raw, CIConfig, "ci"),
+            redaction=_build_section(raw, RedactionConfig, "redaction"),
         )
 
     _merge_env_overrides(cfg)

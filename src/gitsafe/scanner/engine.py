@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from fnmatch import fnmatch
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple, Union
 
 from gitsafe.config.schema import GitSafeConfig, severity_at_or_above
 from gitsafe.findings.aggregator import deduplicate
@@ -25,6 +26,8 @@ from gitsafe.scanner.suppression import (
     Suppression,
     SuppressionChecker,
 )
+
+DiffItem = Union[DiffFile, DiffLine, FileSkipped]
 
 
 class ScanError(Exception):
@@ -50,6 +53,19 @@ def scan(
     ci_mode: bool = False,
 ) -> ScanResult:
     """Execute the full scan pipeline on *diff_text*. Returns a ScanResult."""
+    parser = DiffParser(diff_text)
+    return scan_items(parser.parse(), config, registry, repo_root, ci_mode=ci_mode)
+
+
+def scan_items(
+    items: Iterable[DiffItem],
+    config: GitSafeConfig,
+    registry: RuleRegistry,
+    repo_root: Path,
+    *,
+    ci_mode: bool = False,
+) -> ScanResult:
+    """Execute the full scan pipeline on an iterable of DiffItems."""
     start = time.perf_counter()
 
     # --- Pre-compile global allowlist patterns ---
@@ -63,69 +79,80 @@ def scan(
     # --- Load ignore paths from config ---
     ignore_globs = config.ignore.files + config.ignore.paths
 
-    # --- Parse diff ---
-    parser = DiffParser(diff_text)
+    # --- Content + file rules ---
+    content_rules = registry.content_rules()
+    file_rules = registry.file_rules()
 
-    raw_findings: List[RawFinding] = []
-    suppressions: List[Suppression] = []
-    skipped_files: List[str] = []
-    scanned_files_set: set[str] = set()
-    ignored_files_set: set[str] = set()  # Track files skipped by ignores
-
-    # Collect lines per file for suppression pre-scan
+    # --- Pre-scan for inline suppressions ---
+    diff_items = list(items)
     file_lines: Dict[str, List[Tuple[int, str]]] = {}
-    diff_items = list(parser.parse())
-
-    # Build per-file line lists
     for item in diff_items:
         if isinstance(item, DiffLine) and item.line_type == LineType.ADDED:
             file_lines.setdefault(item.file, []).append((item.line_no, item.content))
 
-    # Pre-scan for inline suppressions
     suppression_checker = SuppressionChecker()
     for file, lines in file_lines.items():
         suppression_checker.register_lines(file, lines)
 
-    # --- Content + file rules ---
-    content_rules = registry.content_rules()
-    file_rules = registry.file_rules()
-    entropy_cfg = config.entropy
+    # --- Group items by file ---
+    # We maintain order by using the first appearance of a file to group everything related to it.
+    file_groups: Dict[str, List[DiffItem]] = {}
+    files_order: List[str] = []
+    skipped_items: List[FileSkipped] = []
 
-    try:
-        for item in diff_items:
-            # --- FileSkipped ---
-            if isinstance(item, FileSkipped):
-                skipped_files.append(f"{item.path} ({item.reason})")
-                continue
+    for item in diff_items:
+        if isinstance(item, FileSkipped):
+            skipped_items.append(item)
+            continue
+        
+        filepath = item.path if isinstance(item, DiffFile) else item.file
+        if filepath not in file_groups:
+            files_order.append(filepath)
+            file_groups[filepath] = []
+        file_groups[filepath].append(item)
 
-            # --- DiffFile → check file-level rules and ignores ---
+    # --- Parallel scan ---
+    all_raw_findings: List[RawFinding] = []
+    all_suppressions: List[Suppression] = []
+    skipped_files: List[str] = [f"{s.path} ({s.reason})" for s in skipped_items]
+    scanned_files_count = 0
+
+    def process_file(filepath: str) -> Tuple[List[RawFinding], List[Suppression], Optional[str], bool]:
+        """Process all items for a single file. Returns (findings, suppressions, skip_reason, was_scanned)."""
+        findings: List[RawFinding] = []
+        suppressions: List[Suppression] = []
+        skip_reason: Optional[str] = None
+        was_scanned = False
+        is_ignored = False
+
+        items = file_groups[filepath]
+        
+        for item in items:
+            # --- DiffFile → metadata and file rules ---
             if isinstance(item, DiffFile):
-                filepath = item.path
-
                 # Check ignore globs
                 if any(fnmatch(filepath, g) for g in ignore_globs):
-                    skipped_files.append(f"{filepath} (ignored)")
-                    ignored_files_set.add(filepath)
+                    skip_reason = "ignored"
+                    is_ignored = True
                     continue
 
                 # Check .gitsafeignore (global)
                 if ignorefile.is_ignored(filepath):
-                    skipped_files.append(f"{filepath} (gitsafeignore)")
-                    ignored_files_set.add(filepath)
+                    skip_reason = "gitsafeignore"
+                    is_ignored = True
                     continue
 
-                scanned_files_set.add(filepath)
+                was_scanned = True
 
                 # File-pattern rules
+                basename = Path(filepath).name
                 for rule in file_rules:
                     assert rule.file_patterns is not None
-                    basename = Path(filepath).name
                     for pat in rule.file_patterns:
                         if fnmatch(basename, pat) or fnmatch(filepath, pat):
-                            # Check rule-level allowlist against filename
                             if _match_rule_allowlist(basename, rule):
                                 break
-                            raw_findings.append(
+                            findings.append(
                                 RawFinding(
                                     rule_id=rule.id,
                                     rule_name=rule.name,
@@ -142,25 +169,19 @@ def scan(
                 continue
 
             # --- DiffLine (added lines only) ---
-            if not isinstance(item, DiffLine):
+            if not isinstance(item, DiffLine) or item.line_type != LineType.ADDED:
                 continue
-            if item.line_type != LineType.ADDED:
+            if is_ignored:
                 continue
 
+            was_scanned = True
             line_content = item.content
-            filepath = item.file
             line_no = item.line_no
-
-            # Skip lines in ignored files
-            if filepath in ignored_files_set:
-                continue
-
-            scanned_files_set.add(filepath)
 
             # --- Regex rules ---
             for rule in content_rules:
                 if rule.is_entropy_rule:
-                    continue  # handled separately below
+                    continue
                 cp = rule.compiled_pattern
                 if cp is None:
                     continue
@@ -169,28 +190,20 @@ def scan(
                 if m is None:
                     continue
 
-                # Extract matched value (prefer named group 'secret')
                 matched = m.group("secret") if "secret" in m.groupdict() else m.group(0)
 
-                # Rule-level allowlist
-                if _match_rule_allowlist(matched, rule):
+                if _match_rule_allowlist(matched, rule) or _match_global_allowlist(matched, global_allowlist):
                     continue
 
-                # Global allowlist
-                if _match_global_allowlist(matched, global_allowlist):
-                    continue
-
-                # .gitsafeignore rule-scoped check
                 if ignorefile.is_ignored(filepath, rule.id):
                     continue
 
-                # Inline suppression
                 sup = suppression_checker.is_suppressed(filepath, line_no, rule.id)
                 if sup is not None:
                     suppressions.append(sup)
                     continue
 
-                raw_findings.append(
+                findings.append(
                     RawFinding(
                         rule_id=rule.id,
                         rule_name=rule.name,
@@ -203,36 +216,23 @@ def scan(
                         detection_method="regex",
                     )
                 )
-
-                # Early exit (if enabled and critical)
-                if (
-                    config.scan.early_exit
-                    and rule.severity == "critical"
-                ):
+                if config.scan.early_exit and rule.severity == "critical":
                     break
 
-            # --- Entropy scanning ---
-            if entropy_cfg.enabled:
-                min_ent = entropy_cfg.min_entropy
-                min_len = entropy_cfg.min_length
-                hits = find_high_entropy(line_content, min_ent, min_len)
-
+            # --- Entropy ---
+            if config.entropy.enabled:
+                hits = find_high_entropy(line_content, config.entropy.min_entropy, config.entropy.min_length)
                 for candidate, entropy_val in hits:
-                    # Global allowlist
                     if _match_global_allowlist(candidate, global_allowlist):
                         continue
-                    # .gitsafeignore
                     if ignorefile.is_ignored(filepath, "HIGH_ENTROPY_STRING"):
                         continue
-                    # Inline suppression
-                    sup = suppression_checker.is_suppressed(
-                        filepath, line_no, "HIGH_ENTROPY_STRING"
-                    )
+                    sup = suppression_checker.is_suppressed(filepath, line_no, "HIGH_ENTROPY_STRING")
                     if sup is not None:
                         suppressions.append(sup)
                         continue
 
-                    raw_findings.append(
+                    findings.append(
                         RawFinding(
                             rule_id="HIGH_ENTROPY_STRING",
                             rule_name="High-Entropy String",
@@ -247,34 +247,49 @@ def scan(
                         )
                     )
 
-            # --- Circuit-breaker (CI) ---
+        return findings, suppressions, skip_reason, was_scanned
+
+    try:
+        if len(files_order) > 3:
+            with ThreadPoolExecutor() as executor:
+                results = list(executor.map(process_file, files_order))
+        else:
+            results = [process_file(f) for f in files_order]
+
+        for i, (findings, supps, skip, scanned) in enumerate(results):
+            all_raw_findings.extend(findings)
+            all_suppressions.extend(supps)
+            if skip:
+                skipped_files.append(f"{files_order[i]} ({skip})")
+            if scanned:
+                scanned_files_count += 1
+            
+            # Circuit-breaker (CI)
             if config.ci.max_findings is not None:
-                if len(raw_findings) >= config.ci.max_findings:
+                if len(all_raw_findings) >= config.ci.max_findings:
                     break
 
     except ScanError:
         raise
-    except Exception:
-        # Exception safety: do NOT let raw findings leak into traceback
-        # Clear raw_findings to prevent secret values from being printed
-        raw_findings_count = len(raw_findings)
-        raw_findings.clear()
+    except Exception as exc:
+        raw_findings_count = len(all_raw_findings)
+        all_raw_findings.clear()
         raise ScanError(
-            f"Internal scanner error after {raw_findings_count} findings. "
+            f"Internal scanner error after {raw_findings_count} findings: {exc}. "
             "Secrets have been scrubbed from this error."
         )
 
     # --- Dedup and severity gate ---
-    findings = deduplicate(raw_findings, config.scan.fail_on)
+    findings = deduplicate(all_raw_findings, config.scan.fail_on)
     blocked = any(f.is_blocking for f in findings)
 
     elapsed = (time.perf_counter() - start) * 1000
 
     return ScanResult(
         findings=findings,
-        suppressed=suppressions,
+        suppressed=all_suppressions,
         skipped_files=skipped_files,
-        scanned_files=len(scanned_files_set),
+        scanned_files=scanned_files_count,
         blocked=blocked,
         scan_duration_ms=round(elapsed, 2),
     )

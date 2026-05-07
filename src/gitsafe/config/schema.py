@@ -74,6 +74,13 @@ class CIConfig:
 
 
 @dataclass
+class RedactionConfig:
+    reveal_start: int = 4
+    reveal_end: int = 2
+    full_redaction: Optional[bool] = None  # if None, use CI default
+
+
+@dataclass
 class GitSafeConfig:
     version: str = "1.0"
     scan: ScanConfig = field(default_factory=ScanConfig)
@@ -83,3 +90,4 @@ class GitSafeConfig:
     ignore: IgnoreConfig = field(default_factory=IgnoreConfig)
     allowlist: AllowlistConfig = field(default_factory=AllowlistConfig)
     ci: CIConfig = field(default_factory=CIConfig)
+    redaction: RedactionConfig = field(default_factory=RedactionConfig)

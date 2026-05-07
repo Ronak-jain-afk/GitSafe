@@ -54,13 +54,22 @@ def scan(
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Verbose output"),
     debug: bool = typer.Option(False, "--debug", help="Debug output with timing"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Show what would be scanned without scanning"),
+    untracked: bool = typer.Option(False, "--untracked", "-u", help="Include untracked files in scan"),
 ) -> None:
     """Scan staged changes (or commit range in CI) for secrets."""
     from gitsafe.config.loader import ConfigError, load_config
-    from gitsafe.git.adapter import GitError, get_ci_diff, get_staged_diff
+    from gitsafe.git.adapter import (
+        GitError,
+        get_ci_diff,
+        get_file_content,
+        get_staged_diff,
+        get_untracked_files,
+    )
+    from gitsafe.git.diff_parser import DiffParser
+    from gitsafe.git.models import DiffFile, DiffLine, FileStatus, LineType
     from gitsafe.output import json_report, sarif, terminal
     from gitsafe.rules.registry import build_registry
-    from gitsafe.scanner.engine import ScanError, scan as run_scan
+    from gitsafe.scanner.engine import ScanError, scan_items
 
     repo_root = _resolve_repo_root()
 
@@ -99,7 +108,7 @@ def scan(
         console.print(f"[dim]Repo root: {repo_root}[/dim]")
         console.print(f"[dim]CI mode: {ci_mode}[/dim]")
 
-    # --- Get diff ---
+    # --- Get diff items ---
     try:
         if ci_mode and from_ref and to_ref:
             diff_text = get_ci_diff(repo_root, from_ref, to_ref)
@@ -111,9 +120,32 @@ def scan(
         console.print(f"[bold red]Git error:[/bold red] {exc}")
         raise typer.Exit(code=2) from exc
 
-    if not diff_text or not diff_text.strip():
+    parser = DiffParser(diff_text)
+    items = list(parser.parse())
+
+    # --- Add untracked files if requested ---
+    if untracked and not ci_mode:
+        try:
+            untracked_files = get_untracked_files(repo_root)
+            for filepath in untracked_files:
+                items.append(DiffFile(path=filepath, status=FileStatus.ADDED))
+                content = get_file_content(repo_root, filepath)
+                for i, line in enumerate(content.splitlines(), 1):
+                    items.append(
+                        DiffLine(
+                            file=filepath,
+                            line_no=i,
+                            content=line,
+                            line_type=LineType.ADDED,
+                        )
+                    )
+        except (GitError, OSError) as exc:
+            console.print(f"[bold red]Error reading untracked files:[/bold red] {exc}")
+            raise typer.Exit(code=2) from exc
+
+    if not items:
         if cfg.output.format == "terminal":
-            console.print("[dim]No staged changes to scan.[/dim]")
+            console.print("[dim]No changes to scan.[/dim]")
         elif cfg.output.format == "json":
             from gitsafe.findings.models import ScanResult
             empty = ScanResult()
@@ -121,11 +153,9 @@ def scan(
         raise typer.Exit(code=0)
 
     if dry_run:
-        from gitsafe.git.diff_parser import DiffParser
         from gitsafe.git.models import DiffFile
 
-        parser = DiffParser(diff_text)
-        files = [item.path for item in parser.parse() if isinstance(item, DiffFile)]
+        files = [item.path for item in items if isinstance(item, DiffFile)]
         console.print(f"[bold]Dry run — {len(files)} files would be scanned:[/bold]")
         for f in files:
             console.print(f"  {f}")
@@ -133,7 +163,7 @@ def scan(
 
     # --- Run scan ---
     try:
-        result = run_scan(diff_text, cfg, registry, repo_root, ci_mode=ci_mode)
+        result = scan_items(items, cfg, registry, repo_root, ci_mode=ci_mode)
     except ScanError as exc:
         console.print(f"[bold red]Scanner error:[/bold red] {exc}")
         raise typer.Exit(code=2) from exc
@@ -145,9 +175,9 @@ def scan(
     report_text: Optional[str] = None
 
     if cfg.output.format == "terminal":
-        terminal.render(result, ci_mode=ci_mode, show_summary=cfg.output.show_summary)
+        terminal.render(result, cfg, ci_mode=ci_mode, show_summary=cfg.output.show_summary)
     elif cfg.output.format == "json":
-        report_text = json_report.render(result, ci_mode=ci_mode)
+        report_text = json_report.render(result, cfg, ci_mode=ci_mode)
         print(report_text)
     elif cfg.output.format == "sarif":
         report_text = sarif.render(result)
@@ -160,7 +190,7 @@ def scan(
             console.print(f"[dim]Report written to {output}[/dim]")
     elif output and cfg.output.format == "terminal":
         # If output file requested but format is terminal, write JSON
-        report_text = json_report.render(result, ci_mode=ci_mode)
+        report_text = json_report.render(result, cfg, ci_mode=ci_mode)
         Path(output).write_text(report_text, encoding="utf-8")
 
     # --- CI annotations ---

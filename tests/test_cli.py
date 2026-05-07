@@ -108,6 +108,16 @@ class TestScan:
         data = json.loads(result.output)
         assert data["blocked"] is True
 
+    def test_untracked_files(self, tmp_git_repo: Path, monkeypatch):
+        monkeypatch.chdir(tmp_git_repo)
+        (tmp_git_repo / "untracked.py").write_text(
+            'AWS_KEY = "AKIAIOSFODNN7REAL123"\n'
+        )
+        # Not added to git
+        result = runner.invoke(app, ["scan", "--untracked"])
+        assert result.exit_code == 1
+        assert "untracked.py" in result.output
+
 
 class TestExitCodes:
     def test_exit_0_clean(self, tmp_git_repo: Path, monkeypatch):

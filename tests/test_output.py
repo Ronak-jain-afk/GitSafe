@@ -2,8 +2,9 @@
 
 import json
 
+from gitsafe.config.schema import GitSafeConfig, RedactionConfig
 from gitsafe.findings.models import Finding, ScanResult
-from gitsafe.findings.redactor import redact, redact_ci, redact_local
+from gitsafe.findings.redactor import redact
 from gitsafe.output import json_report, sarif
 
 
@@ -35,24 +36,32 @@ def _make_result(findings=None) -> ScanResult:
 
 
 class TestRedactor:
-    def test_local_partial_reveal(self):
-        assert redact_local("AKIAIOSFODNN7REAL123") == "AKIA...23"
+    def test_default_partial_reveal(self):
+        cfg = RedactionConfig()
+        assert redact("AKIAIOSFODNN7REAL123", cfg) == "AKIA...23"
 
-    def test_local_short_string(self):
-        assert redact_local("short") == "[REDACTED]"
+    def test_custom_reveal(self):
+        cfg = RedactionConfig(reveal_start=8, reveal_end=4)
+        assert redact("AKIAIOSFODNN7REAL123", cfg) == "AKIAIOSF...L123"
 
-    def test_ci_always_redacted(self):
-        assert redact_ci("anything") == "[REDACTED]"
+    def test_full_redaction(self):
+        cfg = RedactionConfig(full_redaction=True)
+        assert redact("AKIAIOSFODNN7REAL123", cfg) == "[REDACTED]"
 
-    def test_redact_dispatch(self):
-        assert redact("AKIAIOSFODNN7REAL123", ci_mode=False) == "AKIA...23"
-        assert redact("AKIAIOSFODNN7REAL123", ci_mode=True) == "[REDACTED]"
+    def test_short_string(self):
+        cfg = RedactionConfig(reveal_start=4, reveal_end=2)
+        assert redact("abc", cfg) == "[REDACTED]"
+
+    def test_ci_mode_default(self):
+        cfg = RedactionConfig()
+        assert redact("AKIAIOSFODNN7REAL123", cfg, ci_mode=True) == "[REDACTED]"
 
 
 class TestJsonReport:
     def test_valid_json(self):
         result = _make_result()
-        output = json_report.render(result, ci_mode=True)
+        config = GitSafeConfig()
+        output = json_report.render(result, config, ci_mode=True)
         data = json.loads(output)
         assert data["version"] == "1.0"
         assert data["total_findings"] == 1
@@ -60,20 +69,23 @@ class TestJsonReport:
 
     def test_ci_mode_redaction(self):
         result = _make_result()
-        output = json_report.render(result, ci_mode=True)
+        config = GitSafeConfig()
+        output = json_report.render(result, config, ci_mode=True)
         data = json.loads(output)
         assert data["findings"][0]["value"] == "[REDACTED]"
 
     def test_local_mode_partial(self):
         result = _make_result()
-        output = json_report.render(result, ci_mode=False)
+        config = GitSafeConfig()
+        output = json_report.render(result, config, ci_mode=False)
         data = json.loads(output)
         assert data["findings"][0]["value"] != "[REDACTED]"
         assert "..." in data["findings"][0]["value"]
 
     def test_empty_result(self):
         result = ScanResult()
-        output = json_report.render(result)
+        config = GitSafeConfig()
+        output = json_report.render(result, config)
         data = json.loads(output)
         assert data["total_findings"] == 0
         assert data["blocked"] is False
