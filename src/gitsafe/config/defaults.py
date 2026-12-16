@@ -22,6 +22,9 @@ show_summary = true
 enabled = true
 min_entropy = 4.0
 min_length = 16
+# hex_min_entropy = 3.5          # threshold for hex strings near secret keywords
+# filter_false_positives = true  # skip UUIDs, SRI hashes, plain URLs, paths, identifiers
+# require_keyword = false        # only report entropy hits on lines with secret keywords
 
 [ignore]
 # files = ["tests/*", "docs/*"]

@@ -27,6 +27,9 @@ class TestConfigLoading:
         cfg = load_config(tmp_path)
         assert cfg.scan.fail_on == "high"
         assert cfg.entropy.min_entropy == 4.0
+        assert cfg.entropy.hex_min_entropy == 3.5
+        assert cfg.entropy.filter_false_positives is True
+        assert cfg.entropy.require_keyword is False
         assert cfg.output.format == "terminal"
 
     def test_custom_toml(self, tmp_path: Path):

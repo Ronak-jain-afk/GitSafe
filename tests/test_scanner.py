@@ -164,6 +164,33 @@ class TestRuleDisabling:
         assert result.total_findings == 2
         assert result.blocked is True
 
+    def test_entropy_skips_uuids_urls_and_identifiers(self):
+        diff = (
+            "diff --git a/app.py b/app.py\n"
+            "new file mode 100644\n"
+            "--- /dev/null\n"
+            "+++ b/app.py\n"
+            "@@ -0,0 +1,4 @@\n"
+            '+UUID = "a1b2c3d4-e5f6-4789-9abc-def012345678"\n'
+            '+SCHEMA = "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-schema-2.1.0.json"\n'
+            "+class ApplicationFactoryProviderException:\n"
+            "+    pass\n"
+        )
+        result = _scan(diff)
+        assert not any(f.rule_id == "HIGH_ENTROPY_STRING" for f in result.findings)
+
+    def test_entropy_detects_hex_secret_with_keyword(self):
+        diff = (
+            "diff --git a/app.py b/app.py\n"
+            "new file mode 100644\n"
+            "--- /dev/null\n"
+            "+++ b/app.py\n"
+            "@@ -0,0 +1,1 @@\n"
+            '+signing_secret = "0123456789abcdef0123456789abcd00"\n'
+        )
+        result = _scan(diff)
+        assert any(f.rule_id == "HIGH_ENTROPY_STRING" for f in result.findings)
+
 
 class TestPerformance:
     def test_scan_completes_quickly(self, sample_diff_with_aws_key):

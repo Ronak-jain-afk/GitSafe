@@ -2,7 +2,12 @@
 
 import string
 
-from gitsafe.scanner.entropy import extract_candidates, find_high_entropy, shannon_entropy
+from gitsafe.scanner.entropy import (
+    extract_candidates,
+    find_high_entropy,
+    is_benign_token,
+    shannon_entropy,
+)
 
 
 class TestShannonEntropy:
@@ -72,3 +77,62 @@ class TestFindHighEntropy:
         line = 'key = "short"'
         hits = find_high_entropy(line, min_entropy=2.0, min_length=16)
         assert len(hits) == 0
+
+
+class TestFalsePositiveFiltering:
+    def test_ignores_uuid(self):
+        line = 'request_id = "a1b2c3d4-e5f6-4789-9abc-def012345678"'
+        assert find_high_entropy(line, min_entropy=4.0, min_length=16) == []
+
+    def test_ignores_sri_hash(self):
+        line = 'integrity = "sha512-9xK2mP7vQ8rT1wZ4yB6nC3jL5hF0dG2sA9kM4pR7tV1xZ==" '
+        assert find_high_entropy(line, min_entropy=3.5, min_length=16) == []
+
+    def test_ignores_colon_sha256_digest(self):
+        line = 'digest = "sha256:a1b2c3d4e5f67890abcdef1234567890"'
+        assert find_high_entropy(line, min_entropy=3.5, min_length=16) == []
+
+    def test_ignores_plain_url_without_credentials(self):
+        line = 'schema = "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-schema-2.1.0.json"'
+        assert find_high_entropy(line, min_entropy=3.5, min_length=16) == []
+
+    def test_still_catches_secret_in_url_query_param(self):
+        line = 'url = "https://api.example.com/v1/data?token=xK9mP2vQ8rT1wZ4yB6nC3jL5"'
+        hits = find_high_entropy(line, min_entropy=4.0, min_length=16)
+        assert any(cand == "xK9mP2vQ8rT1wZ4yB6nC3jL5" for cand, _ in hits)
+
+    def test_ignores_file_paths_and_dotted_identifiers(self):
+        line = 'from gitsafe.scanner.suppression.SuppressionChecker import "src/gitsafe/scanner/entropy.py"'
+        assert find_high_entropy(line, min_entropy=3.5, min_length=16) == []
+
+    def test_ignores_camel_case_and_snake_case_identifiers(self):
+        line = "class ApplicationFactoryProviderException: get_authenticated_user_permissions()"
+        assert find_high_entropy(line, min_entropy=3.5, min_length=16) == []
+
+    def test_ignores_data_uri_base64(self):
+        line = 'img = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ"'
+        assert find_high_entropy(line, min_entropy=3.5, min_length=16) == []
+
+    def test_hex_threshold_requires_keyword_context(self):
+        # 32-char hex string with ~3.88 bits entropy (< 4.0, >= 3.5)
+        hex_val = "0123456789abcdef0123456789abcd00"
+        assert find_high_entropy(
+            f'commit_sha = "{hex_val}"', min_entropy=4.0, hex_min_entropy=3.5
+        ) == []
+        hits = find_high_entropy(
+            f'api_secret = "{hex_val}"', min_entropy=4.0, hex_min_entropy=3.5
+        )
+        assert len(hits) == 1
+
+    def test_require_keyword_option(self):
+        line = 'random_var = "xK9mP2vQ8rT1wZ4yB6nC3jL5"'
+        assert find_high_entropy(line, min_entropy=4.0, require_keyword=True) == []
+        assert len(find_high_entropy('api_key = "xK9mP2vQ8rT1wZ4yB6nC3jL5"', min_entropy=4.0, require_keyword=True)) == 1
+
+    def test_can_disable_false_positive_filtering(self):
+        uuid = "a1b2c3d4-e5f6-4789-9abc-def012345678"
+        assert is_benign_token(uuid) is True
+        hits = find_high_entropy(
+            f'id = "{uuid}"', min_entropy=4.0, filter_false_positives=False
+        )
+        assert len(hits) == 1

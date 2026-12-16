@@ -226,6 +226,9 @@ def scan_items(
                         line_content,
                         config.entropy.min_entropy,
                         config.entropy.min_length,
+                        hex_min_entropy=config.entropy.hex_min_entropy,
+                        filter_false_positives=config.entropy.filter_false_positives,
+                        require_keyword=config.entropy.require_keyword,
                     )
                     for candidate, entropy_val in hits:
                         if _match_global_allowlist(candidate, global_allowlist):

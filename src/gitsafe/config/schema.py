@@ -44,6 +44,9 @@ class EntropyConfig:
     enabled: bool = True
     min_entropy: float = 4.0
     min_length: int = 16
+    hex_min_entropy: Optional[float] = 3.5
+    filter_false_positives: bool = True
+    require_keyword: bool = False
 
 
 @dataclass
