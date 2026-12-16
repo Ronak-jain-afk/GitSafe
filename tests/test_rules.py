@@ -1,8 +1,5 @@
 """Tests for rule models, registry, and built-in rules."""
 
-import re
-from pathlib import Path
-
 import pytest
 import yaml
 
@@ -113,6 +110,15 @@ class TestRuleRegistry:
         count = reg.load_custom_rules(rules_dir)
         assert count == 1
         assert reg.get("CUSTOM_1") is not None
+
+    def test_build_registry_does_not_mutate_builtin_singletons(self, tmp_path):
+        cfg_disabled = GitSafeConfig()
+        cfg_disabled.rules = RulesConfig(disable=["AWS_ACCESS_KEY"])
+        reg1 = build_registry(cfg_disabled, tmp_path)
+        assert reg1.get("AWS_ACCESS_KEY").enabled is False
+
+        reg2 = build_registry(GitSafeConfig(), tmp_path)
+        assert reg2.get("AWS_ACCESS_KEY").enabled is True
 
 
 class TestBuiltinRules:

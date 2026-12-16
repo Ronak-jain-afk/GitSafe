@@ -2,24 +2,42 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
-from typing import Tuple
+from typing import Optional, Tuple
 
 _HOOK_MARKER = "# gitsafe-hook"
 _HOOK_SCRIPT = f"""\
 #!/bin/sh
 {_HOOK_MARKER}
-# Installed by gitsafe — https://github.com/gitsafe/gitsafe
+# Installed by gitsafe — https://github.com/Ronak-jain-afk/gitsafe
 # To uninstall: gitsafe uninstall
 
 exec gitsafe scan
 """
 
 
-def _hooks_dir(repo_root: Path) -> Path:
-    """Return the hooks directory (respects core.hooksPath if set)."""
-    # For simplicity, always use .git/hooks
-    return repo_root / ".git" / "hooks"
+def _hooks_dir(repo_root: Path) -> Optional[Path]:
+    """Return the hooks directory (respects core.hooksPath, worktrees, and submodules)."""
+    try:
+        res = subprocess.run(
+            ["git", "rev-parse", "--git-path", "hooks"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        git_dir = repo_root / ".git"
+        return (git_dir / "hooks") if git_dir.is_dir() else None
+
+    if res.returncode != 0:
+        return None
+    raw_path = res.stdout.strip()
+    if not raw_path:
+        return None
+    p = Path(raw_path)
+    return p if p.is_absolute() else (repo_root / p)
 
 
 def install_hook(repo_root: Path, *, force: bool = False) -> Tuple[bool, str]:
@@ -28,7 +46,7 @@ def install_hook(repo_root: Path, *, force: bool = False) -> Tuple[bool, str]:
     Returns (success, message).
     """
     hooks_dir = _hooks_dir(repo_root)
-    if not hooks_dir.parent.is_dir():
+    if hooks_dir is None:
         return False, f"Not a git repository: {repo_root}"
 
     hooks_dir.mkdir(parents=True, exist_ok=True)
@@ -46,7 +64,6 @@ def install_hook(repo_root: Path, *, force: bool = False) -> Tuple[bool, str]:
             )
 
     hook_path.write_text(_HOOK_SCRIPT, encoding="utf-8")
-    # Make executable on Unix
     try:
         hook_path.chmod(0o755)
     except OSError:
@@ -61,6 +78,8 @@ def uninstall_hook(repo_root: Path) -> Tuple[bool, str]:
     Returns (success, message).
     """
     hooks_dir = _hooks_dir(repo_root)
+    if hooks_dir is None:
+        return False, f"Not a git repository: {repo_root}"
     hook_path = hooks_dir / "pre-commit"
 
     if not hook_path.exists():

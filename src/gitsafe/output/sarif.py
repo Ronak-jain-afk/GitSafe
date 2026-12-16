@@ -64,7 +64,7 @@ def to_dict(result: ScanResult) -> Dict[str, Any]:
         })
 
     sarif = {
-        "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",  # gitsafe-ignore[HIGH_ENTROPY_STRING]
+        "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
         "version": "2.1.0",
         "runs": [
             {
@@ -72,7 +72,7 @@ def to_dict(result: ScanResult) -> Dict[str, Any]:
                     "driver": {
                         "name": "gitsafe",
                         "version": __version__,
-                        "informationUri": "https://github.com/gitsafe/gitsafe",
+                        "informationUri": "https://github.com/Ronak-jain-afk/gitsafe",
                         "rules": rules,
                     }
                 },

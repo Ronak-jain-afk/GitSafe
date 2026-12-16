@@ -147,3 +147,25 @@ class TestEdgeCases:
         assert len(lines) == 1
         assert "---" not in lines[0].content
         assert "+++" not in lines[0].content
+
+    def test_added_line_starting_with_double_plus_b(self):
+        """Added lines inside hunks matching '++ b/...' must not be skipped."""
+        diff = (
+            "diff --git a/notes.txt b/notes.txt\n"
+            "index abc..def 100644\n"
+            "--- a/notes.txt\n"
+            "+++ b/notes.txt\n"
+            "@@ -1,0 +1,2 @@\n"
+            "+++ b/not_a_header\n"
+            "+second line\n"
+        )
+        items = list(DiffParser(diff).parse())
+        lines = [i for i in items if isinstance(i, DiffLine)]
+        assert len(lines) == 2
+        assert lines[0].content == "++ b/not_a_header"
+        assert lines[1].line_no == 2
+
+    def test_new_file_status_is_added(self, sample_diff_clean):
+        items = list(DiffParser(sample_diff_clean).parse())
+        files = [i for i in items if isinstance(i, DiffFile)]
+        assert files[0].status == FileStatus.ADDED

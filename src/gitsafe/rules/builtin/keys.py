@@ -17,7 +17,7 @@ PGP_PRIVATE_KEY = Rule(
     description="Detects PGP private key blocks.",
     category="key",
     severity="critical",
-    pattern=r"(?P<secret>-----BEGIN PGP PRIVATE KEY BLOCK-----)",  # gitsafe-ignore[PGP_PRIVATE_KEY]
+    pattern=r"(?P<secret>-----BEGIN PGP PRIVATE KEY BLOCK-----)",
 )
 
 PKCS12_FILE = Rule(

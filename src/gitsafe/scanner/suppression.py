@@ -18,13 +18,13 @@ import re
 from dataclasses import dataclass
 from fnmatch import fnmatch
 from pathlib import Path
-from typing import Dict, FrozenSet, List, Optional, Set, Tuple
+from typing import Dict, FrozenSet, List, Optional, Tuple
 
-# Match inline suppression comments
+# Match inline suppression comments (#, //, or /*)
 _SUPPRESS_RE = re.compile(
-    r"#\s*(?:gitsafe-ignore|nosec)"
+    r"(?:^|\s)(?:#|//|/\*)\s*(?:gitsafe-ignore|nosec)"
     r"(?:\[([A-Za-z0-9_,\s]+)\])?"  # optional [RULE_A, RULE_B]
-    r"\s*$"
+    r"(?=$|\s|\*/)"
 )
 
 
@@ -74,38 +74,42 @@ class SuppressionChecker:
     """
 
     def __init__(self) -> None:
-        # file -> line_no -> (suppress_all, specific_rules)
-        self._line_suppressions: Dict[str, Dict[int, Tuple[bool, Optional[FrozenSet[str]]]]] = {}
+        # file -> line_no -> (suppress_all, specific_rules, reason)
+        self._line_suppressions: Dict[
+            str, Dict[int, Tuple[bool, Optional[FrozenSet[str]], str]]
+        ] = {}
 
     def register_lines(self, file: str, lines: List[Tuple[int, str]]) -> None:
         """Pre-scan lines for suppression markers.
 
         *lines* is a list of (line_no, content) tuples **in order**.
         """
-        mapping: Dict[int, Tuple[bool, Optional[FrozenSet[str]]]] = {}
+        mapping: Dict[int, Tuple[bool, Optional[FrozenSet[str]], str]] = {}
         prev_suppress: Optional[Tuple[bool, Optional[FrozenSet[str]]]] = None
-        prev_was_comment = False
+        prev_line_no: Optional[int] = None
 
         for line_no, content in lines:
             is_suppressed, rule_ids = parse_inline_suppression(content)
 
             if is_suppressed:
-                # Same-line suppression: always applies to THIS line
-                mapping[line_no] = (True, rule_ids)
+                mapping[line_no] = (True, rule_ids, "inline")
 
-                # If this is a standalone comment, also suppress the NEXT line
+                # Standalone comment also suppresses the immediately following line (line_no + 1)
                 if is_pure_comment(content):
                     prev_suppress = (True, rule_ids)
-                    prev_was_comment = True
+                    prev_line_no = line_no
                 else:
                     prev_suppress = None
-                    prev_was_comment = False
+                    prev_line_no = None
             else:
-                # Check if previous line was a standalone suppression comment
-                if prev_suppress is not None and prev_was_comment:
-                    mapping[line_no] = prev_suppress
+                if (
+                    prev_suppress is not None
+                    and prev_line_no is not None
+                    and line_no == prev_line_no + 1
+                ):
+                    mapping[line_no] = (prev_suppress[0], prev_suppress[1], "next-line")
                 prev_suppress = None
-                prev_was_comment = False
+                prev_line_no = None
 
         self._line_suppressions[file] = mapping
 
@@ -117,13 +121,13 @@ class SuppressionChecker:
         entry = file_map.get(line_no)
         if entry is None:
             return None
-        suppress_all, specific_ids = entry
+        suppress_all, specific_ids, reason = entry
         if suppress_all and specific_ids is None:
             return Suppression(
                 rule_id=rule_id,
                 file=file,
                 line_no=line_no,
-                reason="inline",
+                reason=reason,
                 source="#gitsafe-ignore",
             )
         if specific_ids is not None and rule_id in specific_ids:
@@ -131,7 +135,7 @@ class SuppressionChecker:
                 rule_id=rule_id,
                 file=file,
                 line_no=line_no,
-                reason="inline",
+                reason=reason,
                 source=f"#gitsafe-ignore[{rule_id}]",
             )
         return None
@@ -151,7 +155,7 @@ class GitSafeIgnore:
         if not path.is_file():
             return instance
         with open(path) as f:
-            for line_no, raw in enumerate(f, 1):
+            for raw in f:
                 line = raw.strip()
                 if not line or line.startswith("#"):
                     continue

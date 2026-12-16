@@ -1,9 +1,9 @@
 """Tests for the CLI commands."""
 
+import json
 import subprocess
 from pathlib import Path
 
-import pytest
 from typer.testing import CliRunner
 
 from gitsafe.cli import app
@@ -71,6 +71,42 @@ class TestScan:
         monkeypatch.chdir(tmp_git_repo)
         result = runner.invoke(app, ["scan"])
         assert result.exit_code == 0
+
+    def test_no_staged_changes_json_format(self, tmp_git_repo: Path, monkeypatch, tmp_path: Path):
+        monkeypatch.chdir(tmp_git_repo)
+        out_file = tmp_path / "report.json"
+        result = runner.invoke(app, ["scan", "--format", "json", "--output", str(out_file)])
+        assert result.exit_code == 0
+        data = json.loads(result.output)
+        assert data["total_findings"] == 0
+        assert out_file.exists()
+
+    def test_no_staged_changes_sarif_output(self, tmp_git_repo: Path, monkeypatch, tmp_path: Path):
+        monkeypatch.chdir(tmp_git_repo)
+        out_file = tmp_path / "results.sarif"
+        result = runner.invoke(app, ["scan", "--format", "sarif", "--output", str(out_file)])
+        assert result.exit_code == 0
+        assert out_file.exists()
+        data = json.loads(out_file.read_text())
+        assert data["version"] == "2.1.0"
+
+    def test_ci_exit_zero_overrides_blocking(self, tmp_git_repo: Path, monkeypatch):
+        monkeypatch.chdir(tmp_git_repo)
+        monkeypatch.setenv("CI_GITSAFE_EXIT_ZERO", "1")
+        (tmp_git_repo / "leak.py").write_text('API_KEY = "AKIAIOSFODNN7REAL123"\n')
+        subprocess.run(["git", "add", "leak.py"], cwd=tmp_git_repo, capture_output=True)
+        result = runner.invoke(app, ["scan"])
+        assert result.exit_code == 0
+
+    def test_ci_json_stdout_not_corrupted_by_annotations(self, tmp_git_repo: Path, monkeypatch):
+        monkeypatch.chdir(tmp_git_repo)
+        (tmp_git_repo / ".gitsafe.toml").write_text('[ci]\nannotation_format = "github"\n')
+        (tmp_git_repo / "leak.py").write_text('API_KEY = "AKIAIOSFODNN7REAL123"\n')
+        subprocess.run(["git", "add", "leak.py"], cwd=tmp_git_repo, capture_output=True)
+        result = runner.invoke(app, ["scan", "--ci", "--format", "json"])
+        assert result.exit_code == 1
+        data = json.loads(result.output)
+        assert data["blocked"] is True
 
     def test_clean_staged_file(self, tmp_git_repo: Path, monkeypatch):
         monkeypatch.chdir(tmp_git_repo)

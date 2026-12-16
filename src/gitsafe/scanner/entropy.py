@@ -29,11 +29,11 @@ def extract_candidates(line: str, min_length: int = 16) -> List[str]:
     Splits on whitespace, quotes, assignment operators and punctuation,
     then filters by *min_length*.
     """
+    if len(line) < min_length:
+        return []
     tokens = _TOKEN_RE.findall(line)
-    # Also split on = and : within tokens
     candidates: List[str] = []
     for tok in tokens:
-        # Strip leading/trailing quotes if partially captured
         tok = tok.strip("'\"")
         if len(tok) >= min_length:
             candidates.append(tok)
@@ -46,6 +46,8 @@ def find_high_entropy(
     min_length: int = 16,
 ) -> List[Tuple[str, float]]:
     """Return (candidate, entropy) pairs from *line* that exceed thresholds."""
+    if len(line) < min_length:
+        return []
     results: List[Tuple[str, float]] = []
     for candidate in extract_candidates(line, min_length):
         h = shannon_entropy(candidate)

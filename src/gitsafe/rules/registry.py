@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import dataclasses
+import re
 from fnmatch import fnmatch
 from pathlib import Path
 from typing import Dict, List, Optional
 
 import yaml
 
-from gitsafe.config.schema import GitSafeConfig
+from gitsafe.config.loader import ConfigError
+from gitsafe.config.schema import SEVERITY_ORDER, GitSafeConfig
 from gitsafe.rules.models import Rule
 
 
@@ -41,11 +44,11 @@ class RuleRegistry:
 
     def content_rules(self) -> List[Rule]:
         """Rules that scan line content (regex and/or entropy)."""
-        return [r for r in self.enabled_rules() if not r.is_file_rule]
+        return [r for r in self._rules.values() if r.enabled and not r.is_file_rule]
 
     def file_rules(self) -> List[Rule]:
         """Rules that scan by filename pattern."""
-        return [r for r in self.enabled_rules() if r.is_file_rule]
+        return [r for r in self._rules.values() if r.enabled and r.is_file_rule]
 
     # ---- config filtering ----
 
@@ -80,7 +83,7 @@ class RuleRegistry:
     # ---- custom rule loading ----
 
     def load_custom_rules(self, directory: Path) -> int:
-        """Load YAML / TOML rule files from *directory*. Returns count loaded."""
+        """Load YAML rule files from *directory*. Returns count loaded."""
         count = 0
         if not directory.is_dir():
             return 0
@@ -90,24 +93,43 @@ class RuleRegistry:
         return count
 
     def _load_yaml_rules(self, path: Path) -> int:
-        with open(path) as f:
-            data = yaml.safe_load(f)
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = yaml.safe_load(f)
+        except (OSError, yaml.YAMLError) as exc:
+            raise ConfigError(f"Failed to load custom rules from {path}: {exc}") from exc
+
+        if data is None:
+            return 0
         if not isinstance(data, list):
             data = [data]
+
         count = 0
         for entry in data:
+            if not isinstance(entry, dict) or "id" not in entry:
+                raise ConfigError(f"Invalid rule entry in {path}: missing 'id'")
+            severity = entry.get("severity", "medium")
+            if severity not in SEVERITY_ORDER:
+                raise ConfigError(f"Invalid severity '{severity}' for rule '{entry['id']}' in {path}")
             rule = Rule(
-                id=entry["id"],
-                name=entry.get("name", entry["id"]),
-                description=entry.get("description", ""),
-                category=entry.get("category", "secret"),
-                severity=entry.get("severity", "medium"),
+                id=str(entry["id"]),
+                name=str(entry.get("name", entry["id"])),
+                description=str(entry.get("description", "")),
+                category=str(entry.get("category", "secret")),
+                severity=severity,
                 pattern=entry.get("pattern"),
                 file_patterns=entry.get("file_patterns"),
                 min_entropy=entry.get("min_entropy"),
                 min_length=entry.get("min_length"),
                 allowlist_patterns=entry.get("allowlist_patterns"),
             )
+            try:
+                _ = rule.compiled_pattern
+                _ = rule.compiled_allowlist
+            except re.error as exc:
+                raise ConfigError(
+                    f"Invalid regex in rule '{rule.id}' ({path}): {exc}"
+                ) from exc
             self.register(rule)
             count += 1
         return count
@@ -118,7 +140,8 @@ def build_registry(config: GitSafeConfig, repo_root: Path) -> RuleRegistry:
     from gitsafe.rules.builtin import ALL_BUILTIN_RULES
 
     registry = RuleRegistry()
-    registry.register_many(ALL_BUILTIN_RULES)
+    # Copy built-in rules so apply_config() never mutates module-level singletons.
+    registry.register_many([dataclasses.replace(r) for r in ALL_BUILTIN_RULES])
 
     # Custom rules from .gitsafe-rules/
     custom_dir = repo_root / ".gitsafe-rules"

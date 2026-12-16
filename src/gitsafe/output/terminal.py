@@ -7,7 +7,7 @@ from rich.table import Table
 from rich.text import Text
 
 from gitsafe.config.schema import GitSafeConfig
-from gitsafe.findings.models import Finding, ScanResult
+from gitsafe.findings.models import ScanResult
 from gitsafe.findings.redactor import redact
 
 _SEVERITY_STYLE = {

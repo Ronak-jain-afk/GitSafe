@@ -20,9 +20,12 @@ def redact(
     if full is None:
         full = ci_mode  # default: full in CI, partial local
 
-    if full or len(value) <= (config.reveal_start + config.reveal_end):
+    reveal_start = max(0, config.reveal_start)
+    reveal_end = max(0, config.reveal_end)
+
+    if full or (reveal_start == 0 and reveal_end == 0) or len(value) <= (reveal_start + reveal_end):
         return "[REDACTED]"
 
-    start = value[: config.reveal_start]
-    end = value[-config.reveal_end :] if config.reveal_end > 0 else ""
+    start = value[:reveal_start]
+    end = value[-reveal_end:] if reveal_end > 0 else ""
     return f"{start}...{end}"

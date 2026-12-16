@@ -9,8 +9,6 @@ from typing import Optional
 
 class LineType(str, Enum):
     ADDED = "added"
-    REMOVED = "removed"
-    CONTEXT = "context"
 
 
 class FileStatus(str, Enum):
@@ -18,7 +16,6 @@ class FileStatus(str, Enum):
     MODIFIED = "modified"
     DELETED = "deleted"
     RENAMED = "renamed"
-    MODE_CHANGED = "mode_changed"
 
 
 @dataclass(frozen=True, slots=True)

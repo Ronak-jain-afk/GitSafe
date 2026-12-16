@@ -2,11 +2,9 @@
 
 from pathlib import Path
 
-import pytest
-
 from gitsafe.config.schema import GitSafeConfig
 from gitsafe.rules.registry import build_registry
-from gitsafe.scanner.engine import ScanError, scan
+from gitsafe.scanner.engine import scan
 
 
 def _scan(diff: str, config: GitSafeConfig | None = None, repo_root: Path | None = None):
@@ -98,6 +96,73 @@ class TestRuleDisabling:
         cfg.rules.disable = ["AWS_ACCESS_KEY"]
         result = _scan(sample_diff_with_aws_key, config=cfg)
         assert not any(f.rule_id == "AWS_ACCESS_KEY" for f in result.findings)
+
+    def test_disabled_entropy_rule_disables_entropy(self):
+        diff = (
+            "diff --git a/tok.py b/tok.py\n"
+            "new file mode 100644\n"
+            "--- /dev/null\n"
+            "+++ b/tok.py\n"
+            "@@ -0,0 +1,1 @@\n"
+            '+val = "a1b2c3d4e5f67890abcdef1234567890"\n'
+        )
+        cfg = GitSafeConfig()
+        cfg.rules.disable = ["HIGH_ENTROPY_STRING"]
+        result = _scan(diff, config=cfg)
+        assert not any(f.rule_id == "HIGH_ENTROPY_STRING" for f in result.findings)
+
+    def test_deleted_env_file_not_flagged(self):
+        diff = (
+            "diff --git a/.env b/.env\n"
+            "deleted file mode 100644\n"
+            "--- a/.env\n"
+            "+++ /dev/null\n"
+            "@@ -1 +0,0 @@\n"
+            "-SECRET=123\n"
+        )
+        result = _scan(diff)
+        assert result.total_findings == 0
+
+    def test_connection_string_localhost_allowlisted(self):
+        diff = (
+            "diff --git a/db.py b/db.py\n"
+            "new file mode 100644\n"
+            "--- /dev/null\n"
+            "+++ b/db.py\n"
+            "@@ -0,0 +1,1 @@\n"
+            '+DB = "postgres://user:supersecret123@localhost:5432/app"\n'
+        )
+        result = _scan(diff)
+        assert not any(f.rule_id == "CONNECTION_STRING" for f in result.findings)
+
+    def test_password_containing_password_word_still_detected(self):
+        diff = (
+            "diff --git a/cfg.py b/cfg.py\n"
+            "new file mode 100644\n"
+            "--- /dev/null\n"
+            "+++ b/cfg.py\n"
+            "@@ -0,0 +1,1 @@\n"
+            '+password = "MyRealPassword99!"\n'
+        )
+        result = _scan(diff)
+        assert any(f.rule_id == "HARDCODED_PASSWORD" for f in result.findings)
+
+    def test_circuit_breaker_blocks_and_caps_findings(self):
+        diff = (
+            "diff --git a/keys.py b/keys.py\n"
+            "new file mode 100644\n"
+            "--- /dev/null\n"
+            "+++ b/keys.py\n"
+            "@@ -0,0 +1,3 @@\n"
+            '+K1 = "AKIAIOSFODNN7REAL101"\n'
+            '+K2 = "AKIAIOSFODNN7REAL102"\n'
+            '+K3 = "AKIAIOSFODNN7REAL103"\n'
+        )
+        cfg = GitSafeConfig()
+        cfg.ci.max_findings = 2
+        result = _scan(diff, config=cfg)
+        assert result.total_findings == 2
+        assert result.blocked is True
 
 
 class TestPerformance:

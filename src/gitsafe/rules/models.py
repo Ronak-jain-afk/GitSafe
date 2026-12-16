@@ -1,10 +1,10 @@
-"""Rule data model — pattern stored as string, compiled at load time."""
+"""Rule data model — pattern stored as string, compiled lazily on first access."""
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from gitsafe.config.schema import Severity
 
@@ -27,6 +27,7 @@ class Rule:
     min_entropy: Optional[float] = None
     min_length: Optional[int] = None
     allowlist_patterns: Optional[List[str]] = None
+    allowlist_target: Literal["secret", "match"] = "secret"
     enabled: bool = True
 
     # --- cached compiled objects (not serialised) ---

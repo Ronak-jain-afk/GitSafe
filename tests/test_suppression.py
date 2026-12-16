@@ -31,8 +31,13 @@ class TestInlineParsing:
         assert ids is None
 
     def test_with_spaces(self):
-        ok, ids = parse_inline_suppression('x = 1  # gitsafe-ignore')
+        ok, _ = parse_inline_suppression('x = 1  # gitsafe-ignore')
         assert ok is True
+
+    def test_js_comment_suppression(self):
+        ok, ids = parse_inline_suppression('const k = "x"; // gitsafe-ignore[AWS_ACCESS_KEY]')
+        assert ok is True
+        assert ids == frozenset({"AWS_ACCESS_KEY"})
 
 
 class TestSuppressionChecker:
@@ -61,6 +66,14 @@ class TestSuppressionChecker:
         # Line 12 should NOT be suppressed
         sup = checker.is_suppressed("test.py", 12, "AWS_ACCESS_KEY")
         assert sup is None
+
+    def test_next_line_suppression_does_not_cross_hunk_gap(self):
+        checker = SuppressionChecker()
+        checker.register_lines("test.py", [
+            (10, '# gitsafe-ignore'),
+            (25, 'key = "AKIAIOSFODNN7REAL123"'),
+        ])
+        assert checker.is_suppressed("test.py", 25, "AWS_ACCESS_KEY") is None
 
     def test_rule_scoped_suppression(self):
         checker = SuppressionChecker()

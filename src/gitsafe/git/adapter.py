@@ -1,10 +1,10 @@
-"""Git subprocess wrapper — staged diff, CI diff, binary detection."""
+"""Git subprocess wrapper — staged diff, CI diff, untracked files."""
 
 from __future__ import annotations
 
 import subprocess
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Tuple
 
 
 class GitError(Exception):
@@ -23,17 +23,14 @@ def _run_git(args: list[str], cwd: Path, timeout: int = 30) -> str:
             encoding="utf-8",
             errors="replace",
         )
-    except FileNotFoundError:
-        raise GitError("git is not installed or not on PATH")
-    except subprocess.TimeoutExpired:
-        raise GitError(f"git command timed out after {timeout}s: git {' '.join(args)}")
+    except FileNotFoundError as exc:
+        raise GitError("git is not installed or not on PATH") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise GitError(f"git command timed out after {timeout}s: git {' '.join(args)}") from exc
 
     if result.returncode != 0:
         stderr = result.stderr.strip()
-        # Empty diff is not an error
-        if not stderr or "fatal" not in stderr.lower():
-            return result.stdout
-        raise GitError(f"git error: {stderr}")
+        raise GitError(f"git error: {stderr or f'exit code {result.returncode}'}")
     return result.stdout
 
 
@@ -47,7 +44,7 @@ def get_repo_root(cwd: Optional[Path] = None) -> Path:
 def get_staged_diff(repo_root: Path) -> str:
     """Return the unified diff of staged changes (--cached)."""
     return _run_git(
-        ["diff", "--cached", "--unified=0", "--no-color"],
+        ["-c", "core.quotePath=false", "diff", "--cached", "--unified=0", "--no-color"],
         cwd=repo_root,
     )
 
@@ -55,43 +52,46 @@ def get_staged_diff(repo_root: Path) -> str:
 def get_ci_diff(repo_root: Path, base: str, head: str) -> str:
     """Return the unified diff between two commits (CI mode)."""
     return _run_git(
-        ["diff", f"{base}..{head}", "--unified=0", "--no-color"],
+        [
+            "-c",
+            "core.quotePath=false",
+            "diff",
+            f"{base}..{head}",
+            "--unified=0",
+            "--no-color",
+            "--",
+        ],
         cwd=repo_root,
     )
-
-
-def get_binary_files(repo_root: Path, staged: bool = True) -> set[str]:
-    """Return set of binary file paths from the diff."""
-    args = ["diff", "--numstat", "--no-color"]
-    if staged:
-        args.insert(1, "--cached")
-    output = _run_git(args, cwd=repo_root)
-    binaries: set[str] = set()
-    for line in output.splitlines():
-        # Binary files show as: -\t-\tfilename
-        if line.startswith("-\t-\t"):
-            binaries.add(line.split("\t", 2)[2])
-    return binaries
-
-
-def get_staged_files(repo_root: Path) -> list[str]:
-    """Return list of staged file paths."""
-    output = _run_git(
-        ["diff", "--cached", "--name-only", "--no-color"],
-        cwd=repo_root,
-    )
-    return [line for line in output.splitlines() if line.strip()]
 
 
 def get_untracked_files(repo_root: Path) -> list[str]:
     """Return list of untracked file paths."""
     output = _run_git(
-        ["ls-files", "--others", "--exclude-standard"],
+        ["-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard", "-z"],
         cwd=repo_root,
     )
-    return [line for line in output.splitlines() if line.strip()]
+    return [path for path in output.split("\0") if path]
 
 
-def get_file_content(repo_root: Path, filepath: str) -> str:
-    """Read file content from disk."""
-    return (repo_root / filepath).read_text(encoding="utf-8", errors="replace")
+def read_untracked_file(
+    repo_root: Path, filepath: str, max_bytes: int
+) -> Tuple[Optional[str], Optional[str]]:
+    """Safely read an untracked file, skipping oversized, binary, or non-regular files.
+
+    Returns ``(content, skip_reason)``.
+    """
+    path = repo_root / filepath
+    try:
+        if not path.is_file():
+            return None, "unreadable"
+        size = path.stat().st_size
+        if max_bytes > 0 and size > max_bytes:
+            return None, "oversized"
+        raw = path.read_bytes()
+    except OSError:
+        return None, "unreadable"
+
+    if b"\x00" in raw[:8192]:
+        return None, "binary"
+    return raw.decode("utf-8", errors="replace"), None

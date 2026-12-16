@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import re
-import sys
 from pathlib import Path
 from typing import Optional
 
@@ -58,16 +57,16 @@ def scan(
 ) -> None:
     """Scan staged changes (or commit range in CI) for secrets."""
     from gitsafe.config.loader import ConfigError, load_config
+    from gitsafe.findings.models import ScanResult
     from gitsafe.git.adapter import (
         GitError,
         get_ci_diff,
-        get_file_content,
         get_staged_diff,
         get_untracked_files,
+        read_untracked_file,
     )
     from gitsafe.git.diff_parser import DiffParser
-    from gitsafe.git.models import DiffFile, DiffLine, FileStatus, LineType
-    from gitsafe.output import json_report, sarif, terminal
+    from gitsafe.git.models import DiffFile, DiffLine, FileSkipped, FileStatus, LineType
     from gitsafe.rules.registry import build_registry
     from gitsafe.scanner.engine import ScanError, scan_items
 
@@ -82,11 +81,8 @@ def scan(
 
     # --- CI auto-detection ---
     ci_mode = ci or _detect_ci()
-    if ci_mode:
-        if cfg.output.format == "terminal" and format is None:
-            cfg.output.format = "json"  # type: ignore[assignment]
-        if cfg.ci.full_redaction is None:
-            cfg.ci.full_redaction = True
+    if ci_mode and cfg.output.format == "terminal" and format is None:
+        cfg.output.format = "json"  # type: ignore[assignment]
 
     # --- CLI overrides ---
     if format:
@@ -101,7 +97,11 @@ def scan(
         cfg.scan.fail_on = fail_on  # type: ignore[assignment]
 
     # --- Build rules ---
-    registry = build_registry(cfg, repo_root)
+    try:
+        registry = build_registry(cfg, repo_root)
+    except ConfigError as exc:
+        console.print(f"[bold red]Rule error:[/bold red] {exc}")
+        raise typer.Exit(code=2) from exc
 
     if verbose or debug:
         console.print(f"[dim]Rules loaded: {len(registry.enabled_rules())}[/dim]")
@@ -127,34 +127,33 @@ def scan(
     if untracked and not ci_mode:
         try:
             untracked_files = get_untracked_files(repo_root)
-            for filepath in untracked_files:
-                items.append(DiffFile(path=filepath, status=FileStatus.ADDED))
-                content = get_file_content(repo_root, filepath)
-                for i, line in enumerate(content.splitlines(), 1):
-                    items.append(
-                        DiffLine(
-                            file=filepath,
-                            line_no=i,
-                            content=line,
-                            line_type=LineType.ADDED,
-                        )
-                    )
-        except (GitError, OSError) as exc:
-            console.print(f"[bold red]Error reading untracked files:[/bold red] {exc}")
+        except GitError as exc:
+            console.print(f"[bold red]Error listing untracked files:[/bold red] {exc}")
             raise typer.Exit(code=2) from exc
 
+        max_bytes = cfg.scan.max_file_size_kb * 1024
+        for filepath in untracked_files:
+            content, skip_reason = read_untracked_file(repo_root, filepath, max_bytes)
+            if skip_reason is not None or content is None:
+                items.append(FileSkipped(path=filepath, reason=skip_reason or "unreadable"))
+                continue
+            items.append(DiffFile(path=filepath, status=FileStatus.ADDED))
+            for i, line in enumerate(content.splitlines(), 1):
+                items.append(
+                    DiffLine(
+                        file=filepath,
+                        line_no=i,
+                        content=line,
+                        line_type=LineType.ADDED,
+                    )
+                )
+
     if not items:
-        if cfg.output.format == "terminal":
-            console.print("[dim]No changes to scan.[/dim]")
-        elif cfg.output.format == "json":
-            from gitsafe.findings.models import ScanResult
-            empty = ScanResult()
-            print(json_report.render(empty, ci_mode=ci_mode))
+        empty = ScanResult()
+        _render_and_write(empty, cfg, ci_mode=ci_mode, output=output, verbose=verbose, empty_diff=True)
         raise typer.Exit(code=0)
 
     if dry_run:
-        from gitsafe.git.models import DiffFile
-
         files = [item.path for item in items if isinstance(item, DiffFile)]
         console.print(f"[bold]Dry run — {len(files)} files would be scanned:[/bold]")
         for f in files:
@@ -171,11 +170,40 @@ def scan(
     if debug:
         console.print(f"[dim]Scan duration: {result.scan_duration_ms:.0f}ms[/dim]")
 
-    # --- Output ---
-    report_text: Optional[str] = None
+    _render_and_write(result, cfg, ci_mode=ci_mode, output=output, verbose=verbose)
 
+    # --- CI annotations (avoid corrupting stdout JSON/SARIF when no --output file) ---
+    if ci_mode and result.findings and (output or cfg.output.format == "terminal"):
+        _emit_ci_annotations(result, cfg)
+
+    # --- Exit code ---
+    if cfg.ci.exit_zero:
+        raise typer.Exit(code=0)
+
+    if result.blocked:
+        raise typer.Exit(code=1)
+
+    raise typer.Exit(code=0)
+
+
+def _render_and_write(
+    result,
+    cfg,
+    *,
+    ci_mode: bool,
+    output: Optional[str],
+    verbose: bool,
+    empty_diff: bool = False,
+) -> None:
+    """Render scan result in the configured format and optionally write to a file."""
+    from gitsafe.output import json_report, sarif, terminal
+
+    report_text: Optional[str] = None
     if cfg.output.format == "terminal":
-        terminal.render(result, cfg, ci_mode=ci_mode, show_summary=cfg.output.show_summary)
+        if empty_diff:
+            console.print("[dim]No changes to scan.[/dim]")
+        else:
+            terminal.render(result, cfg, ci_mode=ci_mode, show_summary=cfg.output.show_summary)
     elif cfg.output.format == "json":
         report_text = json_report.render(result, cfg, ci_mode=ci_mode)
         print(report_text)
@@ -183,46 +211,23 @@ def scan(
         report_text = sarif.render(result)
         print(report_text)
 
-    # --- Write to file ---
-    if output and report_text:
+    if output:
+        if report_text is None:
+            report_text = json_report.render(result, cfg, ci_mode=ci_mode)
         Path(output).write_text(report_text, encoding="utf-8")
         if verbose:
             console.print(f"[dim]Report written to {output}[/dim]")
-    elif output and cfg.output.format == "terminal":
-        # If output file requested but format is terminal, write JSON
-        report_text = json_report.render(result, cfg, ci_mode=ci_mode)
-        Path(output).write_text(report_text, encoding="utf-8")
-
-    # --- CI annotations ---
-    if ci_mode and result.findings:
-        _emit_ci_annotations(result, cfg)
-
-    # --- Exit code ---
-    if result.blocked:
-        raise typer.Exit(code=1)
-
-    # Check CI_GITSAFE_EXIT_ZERO
-    if os.environ.get("CI_GITSAFE_EXIT_ZERO") == "1":
-        raise typer.Exit(code=0)
-
-    raise typer.Exit(code=0)
 
 
 def _emit_ci_annotations(result, cfg) -> None:
-    """Emit CI-specific annotations (GitHub Actions, GitLab, Bitbucket)."""
-    fmt = cfg.ci.annotation_format
-
-    if fmt == "github":
+    """Emit CI-specific annotations (GitHub Actions)."""
+    if cfg.ci.annotation_format == "github":
         for f in result.findings:
             level = "error" if f.is_blocking else "warning"
             print(
                 f"::{level} file={f.file},line={f.line_no}"
                 f"::{f.rule_name} detected [REDACTED]"
             )
-    elif fmt == "gitlab":
-        # GitLab uses code quality format; JSON output is sufficient
-        pass
-    # bitbucket — not implemented in v1
 
 
 # ── install ───────────────────────────────────────────────────────────────────
@@ -265,11 +270,9 @@ def uninstall() -> None:
 
 
 @app.command()
-def init(
-    full: bool = typer.Option(False, "--full", help="Include all config options with comments"),
-) -> None:
+def init() -> None:
     """Generate a starter .gitsafe.toml in the repo root."""
-    from gitsafe.config.defaults import DEFAULT_TOML, FULL_TOML
+    from gitsafe.config.defaults import DEFAULT_TOML
 
     repo_root = _resolve_repo_root()
     config_path = repo_root / ".gitsafe.toml"
@@ -278,8 +281,7 @@ def init(
         console.print(f"[yellow]⚠[/yellow]  .gitsafe.toml already exists at {config_path}")
         raise typer.Exit(code=1)
 
-    template = FULL_TOML if full else DEFAULT_TOML
-    config_path.write_text(template, encoding="utf-8")
+    config_path.write_text(DEFAULT_TOML, encoding="utf-8")
     console.print(f"[green]✓[/green] Created {config_path}")
 
 
@@ -295,14 +297,18 @@ def audit() -> None:
 
     try:
         result = subprocess.run(
-            ["git", "grep", "-n", "-E", r"#\s*(gitsafe-ignore|nosec)"],
+            ["git", "grep", "-n", "-E", r"(#|//|/\*)\s*(gitsafe-ignore|nosec)"],
             cwd=repo_root,
             capture_output=True,
             text=True,
             timeout=30,
         )
-    except FileNotFoundError:
+    except FileNotFoundError as exc:
         console.print("[bold red]Error:[/bold red] git is not available")
+        raise typer.Exit(code=2) from exc
+
+    if result.returncode not in (0, 1):
+        console.print(f"[bold red]Git error:[/bold red] {result.stderr.strip()}")
         raise typer.Exit(code=2)
 
     lines = result.stdout.strip().splitlines()

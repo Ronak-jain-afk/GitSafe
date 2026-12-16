@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from gitsafe.config.loader import ConfigError, load_config
-from gitsafe.config.schema import GitSafeConfig, severity_at_or_above
+from gitsafe.config.schema import severity_at_or_above
 
 
 class TestSeverityComparison:
@@ -85,3 +85,9 @@ class TestEnvVarOverrides:
         monkeypatch.setenv("CI_GITSAFE_FAIL_ON", "not_a_severity")
         cfg = load_config(tmp_path)
         assert cfg.scan.fail_on == "high"  # default unchanged
+
+    def test_exit_zero_flag_does_not_mutate_fail_on(self, tmp_path: Path, monkeypatch):
+        monkeypatch.setenv("CI_GITSAFE_EXIT_ZERO", "1")
+        cfg = load_config(tmp_path)
+        assert cfg.ci.exit_zero is True
+        assert cfg.scan.fail_on == "high"

@@ -2,14 +2,8 @@
 
 from __future__ import annotations
 
-import sys
 from dataclasses import dataclass, field
-from typing import List, Optional
-
-if sys.version_info >= (3, 11):
-    from typing import Literal
-else:
-    from typing import Literal
+from typing import List, Literal, Optional
 
 Severity = Literal["low", "medium", "high", "critical"]
 
@@ -29,7 +23,6 @@ def severity_at_or_above(finding_sev: str, threshold: str) -> bool:
 @dataclass
 class ScanConfig:
     fail_on: Severity = "high"  # fail on findings at or above this level
-    scan_unstaged: bool = False
     max_file_size_kb: int = 512
     early_exit: bool = False  # if True, stop rule loop on first critical per line
 
@@ -38,7 +31,6 @@ class ScanConfig:
 class OutputConfig:
     format: Literal["terminal", "json", "sarif"] = "terminal"
     show_summary: bool = True
-    show_severity: bool = True
 
 
 @dataclass
@@ -58,7 +50,6 @@ class EntropyConfig:
 class IgnoreConfig:
     files: List[str] = field(default_factory=list)
     rules: List[str] = field(default_factory=list)
-    paths: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -68,9 +59,9 @@ class AllowlistConfig:
 
 @dataclass
 class CIConfig:
-    annotation_format: Literal["github", "gitlab", "bitbucket", "none"] = "none"
-    full_redaction: bool = True
+    annotation_format: Literal["github", "none"] = "none"
     max_findings: Optional[int] = None  # circuit-breaker: fail immediately at N findings
+    exit_zero: bool = False  # audit-only mode: exit 0 even when findings block
 
 
 @dataclass
