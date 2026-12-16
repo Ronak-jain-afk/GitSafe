@@ -265,6 +265,27 @@ class TestRuleDisabling:
         assert result.total_findings == 0
         assert any("min.js (line_too_long)" == s for s in result.skipped_files)
 
+    def test_history_commits_isolate_line_numbers(self):
+        diff = (
+            "GITSAFE_COMMIT:aaaaaaa\n"
+            "diff --git a/app.py b/app.py\n"
+            "new file mode 100644\n"
+            "--- /dev/null\n"
+            "+++ b/app.py\n"
+            "@@ -0,0 +1,1 @@\n"
+            '+KEY = "AKIAIOSFODNN7REAL111"\n'
+            "GITSAFE_COMMIT:bbbbbbb\n"
+            "diff --git a/app.py b/app.py\n"
+            "--- a/app.py\n"
+            "+++ b/app.py\n"
+            "@@ -1,0 +1,1 @@\n"
+            '+KEY = "AKIAIOSFODNN7REAL222"\n'
+        )
+        result = _scan(diff)
+        assert result.total_findings == 2
+        commits = {f.commit for f in result.findings}
+        assert commits == {"aaaaaaa", "bbbbbbb"}
+
 
 class TestPerformance:
     def test_scan_completes_quickly(self, sample_diff_with_aws_key):

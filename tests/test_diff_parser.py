@@ -169,3 +169,25 @@ class TestEdgeCases:
         items = list(DiffParser(sample_diff_clean).parse())
         files = [i for i in items if isinstance(i, DiffFile)]
         assert files[0].status == FileStatus.ADDED
+
+    def test_history_commit_markers_attached(self):
+        history_diff = (
+            "GITSAFE_COMMIT:1111111111111111111111111111111111111111\n"
+            "diff --git a/a.py b/a.py\n"
+            "new file mode 100644\n"
+            "--- /dev/null\n"
+            "+++ b/a.py\n"
+            "@@ -0,0 +1,1 @@\n"
+            "+first = 1\n"
+            "GITSAFE_COMMIT:2222222222222222222222222222222222222222\n"
+            "diff --git a/a.py b/a.py\n"
+            "--- a/a.py\n"
+            "+++ b/a.py\n"
+            "@@ -1,0 +2,1 @@\n"
+            "+second = 2\n"
+        )
+        items = list(DiffParser(history_diff).parse())
+        lines = [i for i in items if isinstance(i, DiffLine)]
+        assert len(lines) == 2
+        assert lines[0].commit == "1111111111111111111111111111111111111111"
+        assert lines[1].commit == "2222222222222222222222222222222222222222"

@@ -10,10 +10,11 @@ import re
 import time
 from fnmatch import fnmatch
 from pathlib import Path
-from typing import Dict, Iterable, List, Tuple, Union
+from typing import Dict, Iterable, List, Optional, Tuple, Union
 
 from gitsafe.config.schema import DEFAULT_IGNORE_GLOBS, GitSafeConfig
 from gitsafe.findings.aggregator import deduplicate
+from gitsafe.findings.baseline import Baseline
 from gitsafe.findings.models import RawFinding, ScanResult
 from gitsafe.git.diff_parser import DiffParser
 from gitsafe.git.models import DiffFile, DiffLine, FileSkipped, FileStatus, LineType
@@ -56,6 +57,30 @@ def _matches_ignore_globs(
     return False
 
 
+def _is_baselined(
+    baseline: Baseline,
+    baseline_name: str,
+    rule_id: str,
+    filepath: str,
+    line_no: int,
+    matched_value: str,
+    suppressions: List[Suppression],
+) -> bool:
+    """Record a baseline suppression and return True if matched in *baseline*."""
+    if len(baseline) and baseline.contains(rule_id, filepath, matched_value):
+        suppressions.append(
+            Suppression(
+                rule_id=rule_id,
+                file=filepath,
+                line_no=line_no,
+                reason="baseline",
+                source=baseline_name,
+            )
+        )
+        return True
+    return False
+
+
 def scan(
     diff_text: str,
     config: GitSafeConfig,
@@ -63,10 +88,18 @@ def scan(
     repo_root: Path,
     *,
     ci_mode: bool = False,
+    use_baseline: bool = True,
 ) -> ScanResult:
     """Execute the full scan pipeline on *diff_text*. Returns a ScanResult."""
     parser = DiffParser(diff_text)
-    return scan_items(parser.parse(), config, registry, repo_root, ci_mode=ci_mode)
+    return scan_items(
+        parser.parse(),
+        config,
+        registry,
+        repo_root,
+        ci_mode=ci_mode,
+        use_baseline=use_baseline,
+    )
 
 
 def scan_items(
@@ -76,6 +109,7 @@ def scan_items(
     repo_root: Path,
     *,
     ci_mode: bool = False,
+    use_baseline: bool = True,
 ) -> ScanResult:
     """Execute the full scan pipeline on an iterable of DiffItems."""
     start = time.perf_counter()
@@ -84,6 +118,12 @@ def scan_items(
         re.compile(p, re.IGNORECASE) for p in config.allowlist.patterns
     ]
     ignorefile = GitSafeIgnore.from_file(repo_root / ".gitsafeignore")
+    baseline_name = config.ignore.baseline or ""
+    baseline = (
+        Baseline.load(repo_root / baseline_name)
+        if (use_baseline and baseline_name)
+        else Baseline()
+    )
     ignore_globs: List[str] = list(config.ignore.files)
     if config.ignore.use_default_ignores:
         ignore_globs.extend(DEFAULT_IGNORE_GLOBS)
@@ -100,8 +140,8 @@ def scan_items(
         entropy_rule is None or entropy_rule.enabled
     )
 
-    # Group items by file while preserving encounter order.
-    file_groups: Dict[str, List[DiffItem]] = {}
+    # Group items by (commit, filepath) while preserving encounter order.
+    file_groups: Dict[Tuple[Optional[str], str], List[DiffItem]] = {}
     skipped_files: List[str] = []
 
     for item in items:
@@ -109,7 +149,7 @@ def scan_items(
             skipped_files.append(f"{item.path} ({item.reason})")
             continue
         filepath = item.path if isinstance(item, DiffFile) else item.file
-        file_groups.setdefault(filepath, []).append(item)
+        file_groups.setdefault((item.commit, filepath), []).append(item)
 
     all_raw_findings: List[RawFinding] = []
     all_suppressions: List[Suppression] = []
@@ -119,7 +159,7 @@ def scan_items(
     suppression_checker = SuppressionChecker()
 
     try:
-        for filepath, file_items in file_groups.items():
+        for (commit_sha, filepath), file_items in file_groups.items():
             basename = Path(filepath).name
             if _matches_ignore_globs(filepath, basename, ignore_globs):
                 skipped_files.append(f"{filepath} (ignored)")
@@ -165,6 +205,16 @@ def scan_items(
                             )
                         )
                         continue
+                    if _is_baselined(
+                        baseline,
+                        baseline_name,
+                        rule.id,
+                        filepath,
+                        0,
+                        basename,
+                        all_suppressions,
+                    ):
+                        continue
                     all_raw_findings.append(
                         RawFinding(
                             rule_id=rule.id,
@@ -176,6 +226,7 @@ def scan_items(
                             matched_value=basename,
                             description=rule.description,
                             detection_method="file_pattern",
+                            commit=commit_sha,
                         )
                     )
                     if max_findings is not None and len(all_raw_findings) >= max_findings:
@@ -224,6 +275,17 @@ def scan_items(
                             all_suppressions.append(sup)
                             continue
 
+                        if _is_baselined(
+                            baseline,
+                            baseline_name,
+                            rule.id,
+                            filepath,
+                            line_no,
+                            matched,
+                            all_suppressions,
+                        ):
+                            continue
+
                         all_raw_findings.append(
                             RawFinding(
                                 rule_id=rule.id,
@@ -235,6 +297,7 @@ def scan_items(
                                 matched_value=matched,
                                 description=rule.description,
                                 detection_method="regex",
+                                commit=commit_sha,
                             )
                         )
                         if rule.severity == "critical":
@@ -269,6 +332,17 @@ def scan_items(
                             all_suppressions.append(sup)
                             continue
 
+                        if _is_baselined(
+                            baseline,
+                            baseline_name,
+                            "HIGH_ENTROPY_STRING",
+                            filepath,
+                            line_no,
+                            candidate,
+                            all_suppressions,
+                        ):
+                            continue
+
                         all_raw_findings.append(
                             RawFinding(
                                 rule_id="HIGH_ENTROPY_STRING",
@@ -281,6 +355,7 @@ def scan_items(
                                 description=f"Shannon entropy {entropy_val:.2f} bits",
                                 detection_method="entropy",
                                 entropy_value=entropy_val,
+                                commit=commit_sha,
                             )
                         )
                         if max_findings is not None and len(all_raw_findings) >= max_findings:

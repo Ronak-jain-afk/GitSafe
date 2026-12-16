@@ -56,8 +56,11 @@ def render(
         title_style="bold",
         border_style="dim",
     )
+    has_commits = any(f.commit for f in result.findings)
     table.add_column("Severity", justify="center", width=12)
     table.add_column("Rule", style="cyan", min_width=20)
+    if has_commits:
+        table.add_column("Commit", style="yellow", width=9)
     table.add_column("File", style="magenta")
     table.add_column("Line", justify="right", style="green")
     table.add_column("Match", min_width=15)
@@ -65,13 +68,15 @@ def render(
     for finding in result.findings:
         sev = _severity_pill(finding.severity)
         matched = redact(finding.matched_value, config.redaction, ci_mode=ci_mode)
-        table.add_row(
-            sev,
-            finding.rule_name,
+        row: list = [sev, finding.rule_name]
+        if has_commits:
+            row.append(finding.commit[:7] if finding.commit else "-")
+        row.extend([
             finding.file,
             str(finding.line_no) if finding.line_no > 0 else "-",
             matched,
-        )
+        ])
+        table.add_row(*row)
 
     console.print(table)
 

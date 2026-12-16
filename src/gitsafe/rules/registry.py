@@ -6,7 +6,7 @@ import dataclasses
 import re
 from fnmatch import fnmatch
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Set
 
 import yaml
 
@@ -20,11 +20,17 @@ class RuleRegistry:
 
     def __init__(self) -> None:
         self._rules: Dict[str, Rule] = {}
+        self._custom_ids: Set[str] = set()
 
     # ---- registration ----
 
-    def register(self, rule: Rule) -> None:
+    def register(self, rule: Rule, *, custom: bool = False) -> None:
         self._rules[rule.id] = rule
+        if custom:
+            self._custom_ids.add(rule.id)
+
+    def is_custom(self, rule_id: str) -> bool:
+        return rule_id in self._custom_ids
 
     def register_many(self, rules: list[Rule]) -> None:
         for r in rules:
@@ -130,7 +136,7 @@ class RuleRegistry:
                 raise ConfigError(
                     f"Invalid regex in rule '{rule.id}' ({path}): {exc}"
                 ) from exc
-            self.register(rule)
+            self.register(rule, custom=True)
             count += 1
         return count
 

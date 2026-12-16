@@ -28,6 +28,7 @@ def to_dict(
             "description": f.description,
             "detection_methods": f.detection_methods,
             "is_blocking": f.is_blocking,
+            **({"commit": f.commit} if f.commit else {}),
             **({"entropy": round(f.entropy_value, 2)} if f.entropy_value else {}),
         })
 

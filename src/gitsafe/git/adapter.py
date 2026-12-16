@@ -65,19 +65,65 @@ def get_ci_diff(repo_root: Path, base: str, head: str) -> str:
     )
 
 
-def get_untracked_files(repo_root: Path) -> list[str]:
-    """Return list of untracked file paths."""
-    output = _run_git(
-        ["-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard", "-z"],
-        cwd=repo_root,
-    )
+def get_tracked_files(
+    repo_root: Path, paths: Optional[list[str]] = None
+) -> list[str]:
+    """Return list of tracked file paths, optionally filtered by *paths*."""
+    args = ["-c", "core.quotePath=false", "ls-files", "-z"]
+    if paths:
+        args.append("--")
+        args.extend(paths)
+    output = _run_git(args, cwd=repo_root)
     return [path for path in output.split("\0") if path]
 
 
-def read_untracked_file(
+def get_untracked_files(
+    repo_root: Path, paths: Optional[list[str]] = None
+) -> list[str]:
+    """Return list of untracked file paths, optionally filtered by *paths*."""
+    args = ["-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard", "-z"]
+    if paths:
+        args.append("--")
+        args.extend(paths)
+    output = _run_git(args, cwd=repo_root)
+    return [path for path in output.split("\0") if path]
+
+
+def get_history_diff(
+    repo_root: Path,
+    *,
+    since: Optional[str] = None,
+    branch: Optional[str] = None,
+    paths: Optional[list[str]] = None,
+) -> str:
+    """Return unified diff across git commit history with commit SHA markers."""
+    args = [
+        "-c",
+        "core.quotePath=false",
+        "log",
+        "-p",
+        "--unified=0",
+        "--no-color",
+        "--format=GITSAFE_COMMIT:%H",
+    ]
+    if since:
+        args.append(f"--since={since}")
+    args.append(branch or "HEAD")
+    if paths:
+        args.append("--")
+        args.extend(paths)
+    return _run_git(args, cwd=repo_root, timeout=120)
+
+
+def get_git_version(cwd: Optional[Path] = None) -> str:
+    """Return git version string (e.g. 'git version 2.43.0')."""
+    return _run_git(["--version"], cwd=cwd or Path.cwd()).strip()
+
+
+def read_repo_file(
     repo_root: Path, filepath: str, max_bytes: int
 ) -> Tuple[Optional[str], Optional[str]]:
-    """Safely read an untracked file, skipping oversized, binary, or non-regular files.
+    """Safely read a repository file, skipping oversized, binary, or non-regular files.
 
     Returns ``(content, skip_reason)``.
     """
@@ -95,3 +141,6 @@ def read_untracked_file(
     if b"\x00" in raw[:8192]:
         return None, "binary"
     return raw.decode("utf-8", errors="replace"), None
+
+
+read_untracked_file = read_repo_file

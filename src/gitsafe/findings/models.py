@@ -23,6 +23,7 @@ class RawFinding:
     description: str
     detection_method: str = "regex"  # 'regex' | 'entropy' | 'file_pattern'
     entropy_value: Optional[float] = None
+    commit: Optional[str] = None
 
 
 @dataclass
@@ -40,6 +41,7 @@ class Finding:
     description: str
     detection_methods: List[str] = field(default_factory=list)
     entropy_value: Optional[float] = None
+    commit: Optional[str] = None
     is_blocking: bool = True  # does this finding cause exit code 1?
 
 

@@ -33,6 +33,7 @@ _NEW_MODE_RE = re.compile(r"^new mode \d+$")
 _DELETED_FILE_RE = re.compile(r"^deleted file mode \d+$")
 _NEW_FILE_RE = re.compile(r"^new file mode \d+$")
 _INDEX_RE = re.compile(r"^index [0-9a-f]+\.\.[0-9a-f]+(?:\s+(\d+))?")
+_COMMIT_MARKER_RE = re.compile(r"^GITSAFE_COMMIT:([0-9a-fA-F]{7,40})$")
 
 
 def _strip_bom(line: str) -> str:
@@ -68,6 +69,7 @@ class DiffParser:
         """Yield DiffFile, FileSkipped, and DiffLine items."""
         idx = 0
         total = len(self._lines)
+        current_commit: Optional[str] = None
         current_file: Optional[str] = None
         line_no = 0
         in_hunk = False
@@ -75,6 +77,14 @@ class DiffParser:
 
         while idx < total:
             raw_line = self._lines[idx]
+
+            if cm := _COMMIT_MARKER_RE.match(raw_line):
+                current_commit = cm.group(1)
+                current_file = None
+                in_hunk = False
+                is_submodule = False
+                idx += 1
+                continue
 
             # --- diff --git header → new file context ---
             m = _DIFF_HEADER_RE.match(raw_line)
@@ -166,6 +176,7 @@ class DiffParser:
                     path=current_file,
                     old_path=old_file if is_rename else None,
                     status=status,
+                    commit=current_commit,
                 )
                 continue
 
@@ -200,6 +211,7 @@ class DiffParser:
                         line_no=line_no,
                         content=_strip_bom(raw_line[1:]),
                         line_type=LineType.ADDED,
+                        commit=current_commit,
                     )
                     line_no += 1
                 elif raw_line.startswith(" "):

@@ -29,6 +29,7 @@ min_length = 16
 
 [ignore]
 # use_default_ignores = true   # skip common lockfiles and minified bundles (*.min.js, *.min.css, *.map)
+# baseline = ".gitsafe-baseline.json"
 # files = ["tests/*", "docs/*"]
 # rules = ["HARDCODED_PASSWORD"]
 

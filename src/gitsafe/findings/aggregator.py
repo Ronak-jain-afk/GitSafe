@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from gitsafe.config.schema import SEVERITY_ORDER, severity_at_or_above
 from gitsafe.findings.models import Finding, RawFinding
@@ -11,15 +11,15 @@ from gitsafe.findings.models import Finding, RawFinding
 def deduplicate(raw_findings: List[RawFinding], fail_on: str) -> List[Finding]:
     """Deduplicate raw findings and apply severity gate.
 
-    Dedup key: (rule_id, file, line_no, matched_value).
-    Distinct matches on the same line are preserved while exact duplicates
-    merge detection methods and keep the highest severity.
+    Dedup key: (rule_id, file, line_no, matched_value, commit).
+    Distinct matches on the same line (and across commits) are preserved while
+    exact duplicates merge detection methods and keep the highest severity.
     """
-    merged: Dict[Tuple[str, str, int, str], Finding] = {}
+    merged: Dict[Tuple[str, str, int, str, Optional[str]], Finding] = {}
     counter = 0
 
     for raw in raw_findings:
-        key = (raw.rule_id, raw.file, raw.line_no, raw.matched_value)
+        key = (raw.rule_id, raw.file, raw.line_no, raw.matched_value, raw.commit)
 
         if key in merged:
             existing = merged[key]
@@ -46,6 +46,7 @@ def deduplicate(raw_findings: List[RawFinding], fail_on: str) -> List[Finding]:
                 description=raw.description,
                 detection_methods=[raw.detection_method],
                 entropy_value=raw.entropy_value,
+                commit=raw.commit,
                 is_blocking=severity_at_or_above(raw.severity, fail_on),
             )
             merged[key] = finding

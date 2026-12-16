@@ -70,6 +70,7 @@ class IgnoreConfig:
     files: List[str] = field(default_factory=list)
     rules: List[str] = field(default_factory=list)
     use_default_ignores: bool = True
+    baseline: Optional[str] = ".gitsafe-baseline.json"
 
 
 @dataclass

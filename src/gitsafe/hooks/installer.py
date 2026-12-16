@@ -40,6 +40,21 @@ def _hooks_dir(repo_root: Path) -> Optional[Path]:
     return p if p.is_absolute() else (repo_root / p)
 
 
+def is_hook_installed(repo_root: Path) -> Tuple[bool, Optional[Path]]:
+    """Check whether the gitsafe pre-commit hook is installed.
+
+    Returns ``(installed, hook_path)``.
+    """
+    hooks_dir = _hooks_dir(repo_root)
+    if hooks_dir is None:
+        return False, None
+    hook_path = hooks_dir / "pre-commit"
+    if not hook_path.is_file():
+        return False, hook_path
+    content = hook_path.read_text(encoding="utf-8", errors="replace")
+    return (_HOOK_MARKER in content), hook_path
+
+
 def install_hook(repo_root: Path, *, force: bool = False) -> Tuple[bool, str]:
     """Install gitsafe as a pre-commit hook.
 

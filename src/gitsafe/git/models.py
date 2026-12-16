@@ -26,6 +26,7 @@ class DiffLine:
     line_no: int
     content: str
     line_type: LineType
+    commit: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,7 @@ class DiffFile:
     path: str
     old_path: Optional[str] = None  # set on renames
     status: FileStatus = FileStatus.MODIFIED
+    commit: Optional[str] = None
 
 
 @dataclass(frozen=True)
