@@ -191,6 +191,80 @@ class TestRuleDisabling:
         result = _scan(diff)
         assert any(f.rule_id == "HIGH_ENTROPY_STRING" for f in result.findings)
 
+    def test_default_ignores_skip_lockfiles_and_minified(self):
+        diff = (
+            "diff --git a/web/package-lock.json b/web/package-lock.json\n"
+            "new file mode 100644\n"
+            "--- /dev/null\n"
+            "+++ b/web/package-lock.json\n"
+            "@@ -0,0 +1,1 @@\n"
+            '+  "key": "AKIAIOSFODNN7REAL123"\n'
+            "diff --git a/static/app.min.js b/static/app.min.js\n"
+            "new file mode 100644\n"
+            "--- /dev/null\n"
+            "+++ b/static/app.min.js\n"
+            "@@ -0,0 +1,1 @@\n"
+            '+var k="AKIAIOSFODNN7REAL123";\n'
+        )
+        result = _scan(diff)
+        assert result.total_findings == 0
+        assert len(result.skipped_files) == 2
+
+        cfg = GitSafeConfig()
+        cfg.ignore.use_default_ignores = False
+        result_opt_out = _scan(diff, config=cfg)
+        assert result_opt_out.total_findings == 2
+
+    def test_oversized_staged_diff_skipped(self):
+        big_line = "x" * 2048
+        diff = (
+            "diff --git a/big.txt b/big.txt\n"
+            "new file mode 100644\n"
+            "--- /dev/null\n"
+            "+++ b/big.txt\n"
+            "@@ -0,0 +1,2 @@\n"
+            f"+{big_line}\n"
+            '+K = "AKIAIOSFODNN7REAL123"\n'
+        )
+        cfg = GitSafeConfig()
+        cfg.scan.max_file_size_kb = 1
+        result = _scan(diff, config=cfg)
+        assert result.total_findings == 0
+        assert any("big.txt (oversized)" == s for s in result.skipped_files)
+
+    def test_max_line_length_skips_minified_line_only(self):
+        long_line = 'var a="' + ("x" * 2500) + '",k="AKIAIOSFODNN7REAL123";'
+        diff = (
+            "diff --git a/mix.js b/mix.js\n"
+            "new file mode 100644\n"
+            "--- /dev/null\n"
+            "+++ b/mix.js\n"
+            "@@ -0,0 +1,2 @@\n"
+            f"+{long_line}\n"
+            '+const real = "AKIAIOSFODNN7REAL999";\n'
+        )
+        cfg = GitSafeConfig()
+        cfg.scan.max_line_length = 2000
+        result = _scan(diff, config=cfg)
+        assert result.total_findings == 1
+        assert result.findings[0].matched_value == "AKIAIOSFODNN7REAL999"
+
+    def test_all_lines_too_long_recorded_as_skipped(self):
+        long_line = "x" * 2500
+        diff = (
+            "diff --git a/min.js b/min.js\n"
+            "new file mode 100644\n"
+            "--- /dev/null\n"
+            "+++ b/min.js\n"
+            "@@ -0,0 +1,1 @@\n"
+            f"+{long_line}\n"
+        )
+        cfg = GitSafeConfig()
+        cfg.scan.max_line_length = 2000
+        result = _scan(diff, config=cfg)
+        assert result.total_findings == 0
+        assert any("min.js (line_too_long)" == s for s in result.skipped_files)
+
 
 class TestPerformance:
     def test_scan_completes_quickly(self, sample_diff_with_aws_key):

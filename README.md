@@ -6,7 +6,7 @@ A CLI tool that scans staged Git changes before commit and blocks sensitive data
 
 - **Pre-commit hook** — catches secrets before they're committed
 - **CI mode** — scans PR/push diffs in pipelines (GitHub Actions, GitLab CI, etc.)
-- **24 built-in rules** — AWS keys, JWTs, private keys, passwords, .env files, and more
+- **37 built-in rules** — AWS/GCP/Azure, OpenAI/Anthropic/HF, GitHub/GitLab/npm/PyPI, JWTs, private keys, passwords, .env/infra files, and more
 - **Entropy detection** — finds high-entropy strings that may be secrets
 - **Inline suppression** — `#gitsafe-ignore` with optional rule scoping
 - **Custom rules** — define your own via YAML files
@@ -232,6 +232,16 @@ repos:
 | `STRIPE_PUBLISHABLE_KEY` | key | low | Stripe publishable keys |
 | `GENERIC_API_KEY` | secret | medium | Generic api_key assignments |
 | `GENERIC_TOKEN` | secret | medium | Generic token assignments |
+| `GCP_API_KEY` | key | high | Google Cloud / Firebase API keys (AIza...) |
+| `OPENAI_API_KEY` | secret | critical | OpenAI API keys (sk-proj-, etc.) |
+| `ANTHROPIC_API_KEY` | secret | critical | Anthropic API keys (sk-ant-api03-) |
+| `HUGGINGFACE_TOKEN` | secret | high | Hugging Face tokens (hf_) |
+| `AZURE_STORAGE_CONNECTION` | credential | critical | Azure Storage connection strings |
+| `NPM_TOKEN` | secret | critical | npm access tokens (npm_) |
+| `PYPI_TOKEN` | secret | critical | PyPI upload tokens (pypi-) |
+| `SENDGRID_KEY` | secret | critical | SendGrid API keys (SG.) |
+| `TWILIO_API_KEY` | secret | high | Twilio API keys (SK...) |
+| `DISCORD_WEBHOOK` | secret | high | Discord webhook URLs |
 | `PRIVATE_KEY` | key | critical | PEM private keys |
 | `PGP_PRIVATE_KEY` | key | critical | PGP private key blocks |
 | `PKCS12_FILE` | key | high | PKCS#12/PFX certificate bundles |
@@ -243,6 +253,9 @@ repos:
 | `SSH_KEY_FILE` | key | critical | SSH private key files |
 | `CREDENTIALS_FILE` | config | high | Credential files |
 | `KEYSTORE_FILE` | key | high | Java/Android keystores |
+| `TERRAFORM_VARS_FILE` | config | high | Terraform variables files (*.tfvars) |
+| `KUBECONFIG_FILE` | config | high | Kubernetes config files |
+| `DOCKER_CONFIG_FILE` | config | high | Legacy Docker auth config (.dockercfg) |
 | `HIGH_ENTROPY_STRING` | sensitive | medium | High-entropy strings |
 
 ## License

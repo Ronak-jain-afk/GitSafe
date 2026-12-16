@@ -8,6 +8,7 @@ version = "1.0"
 [scan]
 fail_on = "high"          # low | medium | high | critical — fail at or above this level
 max_file_size_kb = 512
+# max_line_length = 2000  # skip scanning individual lines longer than this (minified assets)
 # early_exit = false      # stop rule loop on first critical per line (performance mode)
 
 [output]
@@ -27,6 +28,7 @@ min_length = 16
 # require_keyword = false        # only report entropy hits on lines with secret keywords
 
 [ignore]
+# use_default_ignores = true   # skip common lockfiles and minified bundles (*.min.js, *.min.css, *.map)
 # files = ["tests/*", "docs/*"]
 # rules = ["HARDCODED_PASSWORD"]
 

@@ -12,7 +12,7 @@ from fnmatch import fnmatch
 from pathlib import Path
 from typing import Dict, Iterable, List, Tuple, Union
 
-from gitsafe.config.schema import GitSafeConfig
+from gitsafe.config.schema import DEFAULT_IGNORE_GLOBS, GitSafeConfig
 from gitsafe.findings.aggregator import deduplicate
 from gitsafe.findings.models import RawFinding, ScanResult
 from gitsafe.git.diff_parser import DiffParser
@@ -43,6 +43,19 @@ def _match_rule_allowlist(text: str, rule: Rule) -> bool:
     return any(p.search(text) for p in rule.compiled_allowlist)
 
 
+def _matches_ignore_globs(
+    filepath: str, basename: str, globs: Iterable[str]
+) -> bool:
+    """Return True if *filepath* matches any ignore glob (matches basename if no '/')."""
+    for pattern in globs:
+        if "/" in pattern:
+            if fnmatch(filepath, pattern):
+                return True
+        elif fnmatch(filepath, pattern) or fnmatch(basename, pattern):
+            return True
+    return False
+
+
 def scan(
     diff_text: str,
     config: GitSafeConfig,
@@ -71,7 +84,11 @@ def scan_items(
         re.compile(p, re.IGNORECASE) for p in config.allowlist.patterns
     ]
     ignorefile = GitSafeIgnore.from_file(repo_root / ".gitsafeignore")
-    ignore_globs = config.ignore.files
+    ignore_globs: List[str] = list(config.ignore.files)
+    if config.ignore.use_default_ignores:
+        ignore_globs.extend(DEFAULT_IGNORE_GLOBS)
+    max_diff_bytes = config.scan.max_file_size_kb * 1024
+    max_line_len = config.scan.max_line_length
 
     regex_rules = [
         r
@@ -103,7 +120,8 @@ def scan_items(
 
     try:
         for filepath, file_items in file_groups.items():
-            if any(fnmatch(filepath, g) for g in ignore_globs):
+            basename = Path(filepath).name
+            if _matches_ignore_globs(filepath, basename, ignore_globs):
                 skipped_files.append(f"{filepath} (ignored)")
                 continue
             if ignorefile.is_ignored(filepath):
@@ -120,12 +138,19 @@ def scan_items(
                 if isinstance(i, DiffLine) and i.line_type == LineType.ADDED
             ]
 
+            if max_diff_bytes > 0 and added_lines:
+                total_bytes = sum(
+                    len(content.encode("utf-8")) for _, content in added_lines
+                )
+                if total_bytes > max_diff_bytes:
+                    skipped_files.append(f"{filepath} (oversized)")
+                    continue
+
             if not is_deleted or added_lines:
                 scanned_files_count += 1
 
             # --- File-pattern rules (skip deleted files) ---
             if file_metas and not is_deleted:
-                basename = Path(filepath).name
                 for rule in registry.match_file_patterns(filepath):
                     if _match_rule_allowlist(basename, rule):
                         continue
@@ -169,7 +194,11 @@ def scan_items(
             ]
             entropy_ignored = ignorefile.is_ignored(filepath, "HIGH_ENTROPY_STRING")
 
+            scanned_any_line = False
             for line_no, line_content in added_lines:
+                if max_line_len > 0 and len(line_content) > max_line_len:
+                    continue
+                scanned_any_line = True
                 for rule in active_regex_rules:
                     cp = rule.compiled_pattern
                     assert cp is not None
@@ -260,6 +289,9 @@ def scan_items(
 
                 if circuit_broken:
                     break
+
+            if not scanned_any_line and not circuit_broken:
+                skipped_files.append(f"{filepath} (line_too_long)")
 
             if circuit_broken:
                 break

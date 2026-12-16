@@ -14,6 +14,21 @@ SEVERITY_ORDER: dict[str, int] = {
     "critical": 3,
 }
 
+DEFAULT_IGNORE_GLOBS: tuple[str, ...] = (
+    "package-lock.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "uv.lock",
+    "poetry.lock",
+    "Cargo.lock",
+    "go.sum",
+    "composer.lock",
+    "Gemfile.lock",
+    "*.min.js",
+    "*.min.css",
+    "*.map",
+)
+
 
 def severity_at_or_above(finding_sev: str, threshold: str) -> bool:
     """Return True if *finding_sev* is at or above *threshold*."""
@@ -24,6 +39,7 @@ def severity_at_or_above(finding_sev: str, threshold: str) -> bool:
 class ScanConfig:
     fail_on: Severity = "high"  # fail on findings at or above this level
     max_file_size_kb: int = 512
+    max_line_length: int = 2000  # skip regex/entropy on single lines longer than this
     early_exit: bool = False  # if True, stop rule loop on first critical per line
 
 
@@ -53,6 +69,7 @@ class EntropyConfig:
 class IgnoreConfig:
     files: List[str] = field(default_factory=list)
     rules: List[str] = field(default_factory=list)
+    use_default_ignores: bool = True
 
 
 @dataclass

@@ -26,6 +26,9 @@ class TestConfigLoading:
     def test_default_config(self, tmp_path: Path):
         cfg = load_config(tmp_path)
         assert cfg.scan.fail_on == "high"
+        assert cfg.scan.max_file_size_kb == 512
+        assert cfg.scan.max_line_length == 2000
+        assert cfg.ignore.use_default_ignores is True
         assert cfg.entropy.min_entropy == 4.0
         assert cfg.entropy.hex_min_entropy == 3.5
         assert cfg.entropy.filter_false_positives is True

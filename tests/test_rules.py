@@ -184,3 +184,69 @@ class TestBuiltinRules:
         assert p is not None
         assert p.search("ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789")
         assert not p.search("ghx_invalid_prefix_token")
+
+    def test_cloud_and_ai_tokens_match(self):
+        from gitsafe.rules.builtin.tokens import (
+            ANTHROPIC_API_KEY,
+            AZURE_STORAGE_CONNECTION,
+            GCP_API_KEY,
+            HUGGINGFACE_TOKEN,
+            OPENAI_API_KEY,
+        )
+
+        assert GCP_API_KEY.compiled_pattern.search(
+            f'k = "AIza{"A" * 35}"'
+        )
+        assert not GCP_API_KEY.compiled_pattern.search('k = "AIza_short"')
+
+        assert OPENAI_API_KEY.compiled_pattern.search(
+            f'k = "sk-proj-{"A" * 24}"'
+        )
+        assert not OPENAI_API_KEY.compiled_pattern.search('k = "sk-short"')
+
+        assert ANTHROPIC_API_KEY.compiled_pattern.search(
+            f'k = "sk-ant-api03-{"A" * 24}"'
+        )
+        assert HUGGINGFACE_TOKEN.compiled_pattern.search(
+            f'k = "hf_{"aB1" * 12}"'
+        )
+
+        az = (
+            "DefaultEndpointsProtocol=https;AccountName=myacct;"
+            f"AccountKey={'A' * 43}="
+        )
+        assert AZURE_STORAGE_CONNECTION.compiled_pattern.search(az)
+
+    def test_registry_and_messaging_tokens_match(self):
+        from gitsafe.rules.builtin.tokens import (
+            DISCORD_WEBHOOK,
+            NPM_TOKEN,
+            PYPI_TOKEN,
+            SENDGRID_KEY,
+            TWILIO_API_KEY,
+        )
+
+        assert NPM_TOKEN.compiled_pattern.search(f'npm_{"a1B2c3" * 6}')
+        assert PYPI_TOKEN.compiled_pattern.search(
+            f'pypi-AgEIcHlwaS5vcmc{"A" * 52}'
+        )
+        assert SENDGRID_KEY.compiled_pattern.search(
+            f'SG.{"a" * 22}.{"b" * 43}'
+        )
+        twilio_dummy = "SK" + "0123456789abcdef" * 2
+        assert TWILIO_API_KEY.compiled_pattern.search(
+            f'twilio_key = "{twilio_dummy}"'
+        )
+        assert not TWILIO_API_KEY.compiled_pattern.search(
+            f'random_id = "{twilio_dummy}"'
+        )
+        assert DISCORD_WEBHOOK.compiled_pattern.search(
+            "https://discord.com/api/webhooks/123456789012345678/abcDEF_123"
+        )
+
+    def test_infra_file_rules_match(self):
+        reg = RuleRegistry()
+        reg.register_many(ALL_BUILTIN_RULES)
+        assert any(r.id == "TERRAFORM_VARS_FILE" for r in reg.match_file_patterns("prod.tfvars"))
+        assert any(r.id == "KUBECONFIG_FILE" for r in reg.match_file_patterns("dir/kubeconfig"))
+        assert any(r.id == "DOCKER_CONFIG_FILE" for r in reg.match_file_patterns(".dockercfg"))

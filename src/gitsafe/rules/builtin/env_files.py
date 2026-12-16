@@ -55,4 +55,41 @@ KEYSTORE_FILE = Rule(
     file_patterns=["*.keystore", "*.jks"],
 )
 
-ALL_ENV_RULES = [ENV_FILE, PEM_FILE, SSH_KEY_FILE, CREDENTIALS_FILE, KEYSTORE_FILE]
+TERRAFORM_VARS_FILE = Rule(
+    id="TERRAFORM_VARS_FILE",
+    name="Terraform Variables File",
+    description="Detects Terraform variable files (*.tfvars) that often hold secrets.",
+    category="config",
+    severity="high",
+    file_patterns=["*.tfvars", "*.tfvars.json"],
+    allowlist_patterns=[r"\.tfvars\.example$", r"example\.tfvars(?:\.json)?$"],
+)
+
+KUBECONFIG_FILE = Rule(
+    id="KUBECONFIG_FILE",
+    name="Kubeconfig File",
+    description="Detects Kubernetes configuration files containing cluster credentials.",
+    category="config",
+    severity="high",
+    file_patterns=["kubeconfig", "*.kubeconfig"],
+)
+
+DOCKER_CONFIG_FILE = Rule(
+    id="DOCKER_CONFIG_FILE",
+    name="Docker Auth Config File",
+    description="Detects legacy Docker registry credential files (.dockercfg).",
+    category="config",
+    severity="high",
+    file_patterns=[".dockercfg"],
+)
+
+ALL_ENV_RULES = [
+    ENV_FILE,
+    PEM_FILE,
+    SSH_KEY_FILE,
+    CREDENTIALS_FILE,
+    KEYSTORE_FILE,
+    TERRAFORM_VARS_FILE,
+    KUBECONFIG_FILE,
+    DOCKER_CONFIG_FILE,
+]
