@@ -51,7 +51,7 @@ runs:
 
     - name: Install GitSafe
       shell: bash
-      run: pip install --no-cache-dir gitsafe-scan
+      run: pip install --no-cache-dir "${{ github.action_path }}"
 
     - name: Run GitSafe scan
       id: scan
