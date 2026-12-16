@@ -120,3 +120,17 @@ class TestSarifReport:
         output = sarif.render(result)
         data = json.loads(output)
         assert len(data["runs"][0]["results"]) == 0
+
+    def test_sarif_fingerprints_and_rule_metadata(self):
+        result = _make_result()
+        output = sarif.render(result)
+        data = json.loads(output)
+        run = data["runs"][0]
+        rule = run["tool"]["driver"]["rules"][0]
+        res = run["results"][0]
+
+        assert rule["helpUri"].startswith("https://github.com/Ronak-jain-afk/gitsafe")
+        assert "secret" in rule["properties"]["tags"]
+        fp = res["partialFingerprints"]["primaryLocationLineHash"]
+        assert len(fp) == 64
+        assert "AKIAIOSFODNN7REAL123" not in output

@@ -1,0 +1,80 @@
+name: "GitSafe Secret Scanner"
+description: "Scan commits and pull requests for secrets, API keys, and sensitive data."
+author: "Ronak Jain"
+
+inputs:
+  fail-on:
+    description: "Severity threshold: low | medium | high | critical"
+    required: false
+    default: "high"
+  format:
+    description: "Output format: terminal | json | sarif"
+    required: false
+    default: "sarif"
+  output:
+    description: "Write report to file path"
+    required: false
+    default: "gitsafe-results.sarif"
+  from-ref:
+    description: "Base commit SHA/ref for diff scanning"
+    required: false
+    default: ""
+  to-ref:
+    description: "Head commit SHA/ref for diff scanning"
+    required: false
+    default: ""
+  scan-all:
+    description: "Set to 'true' to scan all tracked files instead of commit diff"
+    required: false
+    default: "false"
+  no-baseline:
+    description: "Set to 'true' to ignore .gitsafe-baseline.json"
+    required: false
+    default: "false"
+  extra-args:
+    description: "Additional CLI arguments passed to gitsafe scan"
+    required: false
+    default: ""
+
+outputs:
+  report-file:
+    description: "Path to the generated report file"
+    value: ${{ steps.scan.outputs.report-file }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.11"
+
+    - name: Install GitSafe
+      shell: bash
+      run: pip install --no-cache-dir gitsafe-scan
+
+    - name: Run GitSafe scan
+      id: scan
+      shell: bash
+      run: |
+        args=(scan --ci --fail-on "${{ inputs.fail-on }}" --format "${{ inputs.format }}")
+        if [ -n "${{ inputs.output }}" ]; then
+          args+=(--output "${{ inputs.output }}")
+          echo "report-file=${{ inputs.output }}" >> "$GITHUB_OUTPUT"
+        fi
+        if [ "${{ inputs.scan-all }}" = "true" ]; then
+          args+=(--all)
+        elif [ -n "${{ inputs.from-ref }}" ]; then
+          args+=(--from "${{ inputs.from-ref }}")
+          if [ -n "${{ inputs.to-ref }}" ]; then
+            args+=(--to "${{ inputs.to-ref }}")
+          fi
+        fi
+        if [ "${{ inputs.no-baseline }}" = "true" ]; then
+          args+=(--no-baseline)
+        fi
+        if [ -n "${{ inputs.extra-args }}" ]; then
+          # shellcheck disable=SC2206
+          args+=(${{ inputs.extra-args }})
+        fi
+        gitsafe "${args[@]}"

@@ -10,7 +10,10 @@ import json
 from typing import Any, Dict, List
 
 from gitsafe import __version__
+from gitsafe.findings.baseline import compute_fingerprint
 from gitsafe.findings.models import ScanResult
+
+_REPO_URI = "https://github.com/Ronak-jain-afk/gitsafe"
 
 _SEVERITY_MAP = {
     "critical": "error",
@@ -35,11 +38,13 @@ def to_dict(result: ScanResult) -> Dict[str, Any]:
                 "name": f.rule_name,
                 "shortDescription": {"text": f.rule_name},
                 "fullDescription": {"text": f.description},
+                "helpUri": f"{_REPO_URI}#built-in-rules",
                 "defaultConfiguration": {
                     "level": _SEVERITY_MAP.get(f.severity, "warning"),
                 },
                 "properties": {
                     "security-severity": _security_severity(f.severity),
+                    "tags": ["security", "secret", f.category],
                 },
             })
 
@@ -49,6 +54,11 @@ def to_dict(result: ScanResult) -> Dict[str, Any]:
             "level": _SEVERITY_MAP.get(f.severity, "warning"),
             "message": {
                 "text": f"{f.rule_name} detected [REDACTED]",
+            },
+            "partialFingerprints": {
+                "primaryLocationLineHash": compute_fingerprint(
+                    f.rule_id, f.file, f.matched_value
+                ),
             },
             "locations": [
                 {
@@ -72,7 +82,7 @@ def to_dict(result: ScanResult) -> Dict[str, Any]:
                     "driver": {
                         "name": "gitsafe",
                         "version": __version__,
-                        "informationUri": "https://github.com/Ronak-jain-afk/gitsafe",
+                        "informationUri": _REPO_URI,
                         "rules": rules,
                     }
                 },

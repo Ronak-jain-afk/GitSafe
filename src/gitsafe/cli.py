@@ -115,6 +115,7 @@ def scan(
     history: bool = typer.Option(False, "--history", help="Scan git commit history"),
     since: Optional[str] = typer.Option(None, "--since", help="Limit history scan (e.g. '2 weeks ago')"),
     branch: Optional[str] = typer.Option(None, "--branch", help="Branch or ref to scan in history mode"),
+    pre_push: bool = typer.Option(False, "--pre-push", help="Scan unpushed local commits (for pre-push hook)"),
     no_baseline: bool = typer.Option(False, "--no-baseline", help="Ignore .gitsafe-baseline.json"),
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Verbose output"),
     debug: bool = typer.Option(False, "--debug", help="Debug output with timing"),
@@ -128,6 +129,7 @@ def scan(
         GitError,
         get_ci_diff,
         get_history_diff,
+        get_pre_push_diff,
         get_staged_diff,
         get_tracked_files,
         get_untracked_files,
@@ -136,8 +138,8 @@ def scan(
     from gitsafe.git.models import DiffFile
     from gitsafe.scanner.engine import ScanError, scan_items
 
-    if history and (all_files or from_ref):
-        console.print("[bold red]Error:[/bold red] --history cannot be combined with --all or --from.")
+    if (history or pre_push) and (all_files or from_ref):
+        console.print("[bold red]Error:[/bold red] --history/--pre-push cannot be combined with --all or --from.")
         raise typer.Exit(code=2)
 
     repo_root = _resolve_repo_root()
@@ -168,7 +170,10 @@ def scan(
     # --- Collect scan items ---
     max_bytes = cfg.scan.max_file_size_kb * 1024
     try:
-        if history:
+        if pre_push:
+            diff_text = get_pre_push_diff(repo_root)
+            items = list(DiffParser(diff_text).parse())
+        elif history:
             diff_text = get_history_diff(repo_root, since=since, branch=branch, paths=paths)
             items = list(DiffParser(diff_text).parse())
         elif all_files or paths:
@@ -290,13 +295,18 @@ def _emit_ci_annotations(result, cfg) -> None:
 
 @app.command()
 def install(
-    force: bool = typer.Option(False, "--force", help="Overwrite existing pre-commit hook"),
+    hook: str = typer.Option("pre-commit", "--hook", help="Hook type: pre-commit | pre-push"),
+    force: bool = typer.Option(False, "--force", help="Overwrite existing hook"),
 ) -> None:
-    """Install gitsafe as a git pre-commit hook."""
-    from gitsafe.hooks.installer import install_hook
+    """Install gitsafe as a git hook (pre-commit or pre-push)."""
+    from gitsafe.hooks.installer import VALID_HOOKS, install_hook
+
+    if hook not in VALID_HOOKS:
+        console.print(f"[bold red]Invalid hook type:[/bold red] {hook}")
+        raise typer.Exit(code=2)
 
     repo_root = _resolve_repo_root()
-    success, msg = install_hook(repo_root, force=force)
+    success, msg = install_hook(repo_root, hook_type=hook, force=force)
     if success:
         console.print(f"[green]✓[/green] {msg}")
     else:
@@ -308,12 +318,18 @@ def install(
 
 
 @app.command()
-def uninstall() -> None:
-    """Remove gitsafe pre-commit hook."""
-    from gitsafe.hooks.installer import uninstall_hook
+def uninstall(
+    hook: str = typer.Option("pre-commit", "--hook", help="Hook type: pre-commit | pre-push"),
+) -> None:
+    """Remove gitsafe git hook (pre-commit or pre-push)."""
+    from gitsafe.hooks.installer import VALID_HOOKS, uninstall_hook
+
+    if hook not in VALID_HOOKS:
+        console.print(f"[bold red]Invalid hook type:[/bold red] {hook}")
+        raise typer.Exit(code=2)
 
     repo_root = _resolve_repo_root()
-    success, msg = uninstall_hook(repo_root)
+    success, msg = uninstall_hook(repo_root, hook_type=hook)
     if success:
         console.print(f"[green]✓[/green] {msg}")
     else:
@@ -344,9 +360,18 @@ def init() -> None:
 
 
 @app.command()
-def audit() -> None:
+def audit(
+    format: str = typer.Option("terminal", "--format", "-f", help="Output format: terminal | json"),
+    fail_on_found: bool = typer.Option(
+        False, "--fail-on-found", help="Exit 1 if any suppression comments exist"
+    ),
+) -> None:
     """Scan the codebase for all #gitsafe-ignore comments (audit trail)."""
     import subprocess
+
+    if format not in ("terminal", "json"):
+        console.print(f"[bold red]Invalid format:[/bold red] {format}")
+        raise typer.Exit(code=2)
 
     repo_root = _resolve_repo_root()
 
@@ -367,26 +392,54 @@ def audit() -> None:
         raise typer.Exit(code=2)
 
     lines = result.stdout.strip().splitlines()
-    if not lines:
-        console.print("[green]No gitsafe-ignore comments found in the codebase.[/green]")
-        raise typer.Exit(code=0)
-
-    console.print(f"[bold]Found {len(lines)} suppression comment(s):[/bold]")
-    console.print()
+    entries: list[dict] = []
     for line in lines:
-        # Parse: file:line_no:content
         parts = line.split(":", 2)
         if len(parts) == 3:
-            file, line_no, content = parts
-            # Parse rule scope
+            file_path, line_no, content = parts
             scope_match = re.search(r"gitsafe-ignore\[([^\]]+)\]", content)
             scope = scope_match.group(1) if scope_match else "ALL"
-            console.print(
-                f"  [cyan]{file}[/cyan]:[green]{line_no}[/green]  "
-                f"scope=[yellow]{scope}[/yellow]"
+            entries.append(
+                {
+                    "file": file_path,
+                    "line": int(line_no) if line_no.isdigit() else 0,
+                    "scope": scope,
+                }
             )
         else:
-            console.print(f"  {line}")
+            entries.append({"raw": line, "scope": "ALL"})
+
+    if format == "json":
+        by_scope: dict[str, int] = {}
+        for e in entries:
+            s = e["scope"]
+            by_scope[s] = by_scope.get(s, 0) + 1
+        print(
+            json.dumps(
+                {
+                    "total": len(entries),
+                    "by_scope": by_scope,
+                    "suppressions": entries,
+                },
+                indent=2,
+            )
+        )
+    elif not entries:
+        console.print("[green]No gitsafe-ignore comments found in the codebase.[/green]")
+    else:
+        console.print(f"[bold]Found {len(entries)} suppression comment(s):[/bold]")
+        console.print()
+        for e in entries:
+            if "file" in e:
+                console.print(
+                    f"  [cyan]{e['file']}[/cyan]:[green]{e['line']}[/green]  "
+                    f"scope=[yellow]{e['scope']}[/yellow]"
+                )
+            else:
+                console.print(f"  {e['raw']}")
+
+    if fail_on_found and entries:
+        raise typer.Exit(code=1)
 
 
 # ── baseline ──────────────────────────────────────────────────────────────────

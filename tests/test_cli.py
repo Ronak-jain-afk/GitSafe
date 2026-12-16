@@ -248,6 +248,53 @@ class TestRulesAndDoctorCLI:
         assert broken.exit_code == 1
 
 
+class TestPrePushAndAuditCLI:
+    def test_install_uninstall_pre_push_hook(self, tmp_git_repo: Path, monkeypatch):
+        monkeypatch.chdir(tmp_git_repo)
+        res = runner.invoke(app, ["install", "--hook", "pre-push"])
+        assert res.exit_code == 0
+        hook = tmp_git_repo / ".git" / "hooks" / "pre-push"
+        assert hook.is_file()
+        assert "--pre-push" in hook.read_text()
+
+        rm = runner.invoke(app, ["uninstall", "--hook", "pre-push"])
+        assert rm.exit_code == 0
+        assert not hook.exists()
+
+    def test_scan_pre_push_detects_unpushed_commit(self, tmp_git_repo: Path, monkeypatch):
+        monkeypatch.chdir(tmp_git_repo)
+        (tmp_git_repo / "leak.py").write_text('AWS_KEY = "AKIAIOSFODNN7REAL123"\n')
+        subprocess.run(["git", "add", "leak.py"], cwd=tmp_git_repo, capture_output=True, check=True)
+        subprocess.run(
+            ["git", "commit", "-m", "unpushed secret"],
+            cwd=tmp_git_repo,
+            capture_output=True,
+            check=True,
+        )
+        res = runner.invoke(app, ["scan", "--pre-push"])
+        assert res.exit_code == 1
+
+    def test_audit_json_and_fail_on_found(self, tmp_git_repo: Path, monkeypatch):
+        monkeypatch.chdir(tmp_git_repo)
+        (tmp_git_repo / "cfg.py").write_text('k = "x"  #gitsafe-ignore[AWS_ACCESS_KEY]\n')
+        subprocess.run(["git", "add", "cfg.py"], cwd=tmp_git_repo, capture_output=True, check=True)
+        subprocess.run(
+            ["git", "commit", "-m", "suppressed"],
+            cwd=tmp_git_repo,
+            capture_output=True,
+            check=True,
+        )
+
+        res_json = runner.invoke(app, ["audit", "--format", "json"])
+        assert res_json.exit_code == 0
+        data = json.loads(res_json.output)
+        assert data["total"] == 1
+        assert data["by_scope"]["AWS_ACCESS_KEY"] == 1
+
+        res_fail = runner.invoke(app, ["audit", "--fail-on-found"])
+        assert res_fail.exit_code == 1
+
+
 class TestExitCodes:
     def test_exit_0_clean(self, tmp_git_repo: Path, monkeypatch):
         monkeypatch.chdir(tmp_git_repo)

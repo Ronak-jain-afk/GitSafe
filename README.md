@@ -47,10 +47,36 @@ gitsafe init
 
 ## Usage
 
-### Scan staged changes
+### Scan staged changes, repo files, or history
 
 ```bash
+# Staged changes (default)
 gitsafe scan
+
+# All tracked files (or specific paths)
+gitsafe scan --all
+gitsafe scan --path src/
+
+# Commit history
+gitsafe scan --history --since "2 weeks ago"
+
+# Install pre-push hook (scans unpushed commits)
+gitsafe install --hook pre-push
+```
+
+### Baseline existing findings
+
+```bash
+# Generate hashed .gitsafe-baseline.json (never stores raw secrets)
+gitsafe baseline
+```
+
+### Rule inspection & diagnostics
+
+```bash
+gitsafe rules list
+gitsafe rules test 'api_key = "AKIA..."'
+gitsafe doctor
 ```
 
 ### Scan with options
@@ -76,6 +102,7 @@ gitsafe scan --dry-run
 
 ```bash
 gitsafe audit
+gitsafe audit --format json --fail-on-found
 ```
 
 ## Configuration
@@ -162,6 +189,8 @@ Add YAML files to `.gitsafe-rules/`:
 
 ### GitHub Actions
 
+Use the composite action directly:
+
 ```yaml
 name: Secret Scan
 on: [pull_request, push]
@@ -171,13 +200,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      - run: pip install gitsafe-scan
-      - name: Scan
-        run: |
-          gitsafe scan --ci \
-            --from ${{ github.event.pull_request.base.sha }} \
-            --to ${{ github.event.pull_request.head.sha }} \
-            --format sarif --output results.sarif
+      - uses: Ronak-jain-afk/gitsafe@v1
+        with:
+          from-ref: ${{ github.event.pull_request.base.sha }}
+          to-ref: ${{ github.event.pull_request.head.sha }}
+          output: results.sarif
       - uses: github/codeql-action/upload-sarif@v3
         if: always()
         with: { sarif_file: results.sarif }

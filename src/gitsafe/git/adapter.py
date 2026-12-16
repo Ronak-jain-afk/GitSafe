@@ -120,6 +120,33 @@ def get_git_version(cwd: Optional[Path] = None) -> str:
     return _run_git(["--version"], cwd=cwd or Path.cwd()).strip()
 
 
+def get_pre_push_diff(repo_root: Path) -> str:
+    """Return unified diff for local commits not yet pushed to upstream/remotes."""
+    try:
+        _run_git(
+            ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
+            cwd=repo_root,
+        )
+        rev_args = ["@{u}..HEAD"]
+    except GitError:
+        rev_args = ["HEAD", "--not", "--remotes"]
+
+    return _run_git(
+        [
+            "-c",
+            "core.quotePath=false",
+            "log",
+            "-p",
+            "--unified=0",
+            "--no-color",
+            "--format=GITSAFE_COMMIT:%H",
+            *rev_args,
+        ],
+        cwd=repo_root,
+        timeout=120,
+    )
+
+
 def read_repo_file(
     repo_root: Path, filepath: str, max_bytes: int
 ) -> Tuple[Optional[str], Optional[str]]:
